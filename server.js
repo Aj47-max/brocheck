@@ -22,6 +22,7 @@ const MIME_TYPES = {
   '.css': 'text/css; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.apk': 'application/vnd.android.package-archive',
   '.json': 'application/json; charset=utf-8',
   '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
@@ -265,10 +266,14 @@ function serveStatic(res, pathname) {
   }
 
   const ext = path.extname(filePath).toLowerCase();
-  res.writeHead(200, {
+  const headers = {
     'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
     'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=3600',
-  });
+  };
+  if (ext === '.apk') {
+    headers['Content-Disposition'] = `attachment; filename="${path.basename(filePath)}"`;
+  }
+  res.writeHead(200, headers);
   fs.createReadStream(filePath).pipe(res);
 }
 
