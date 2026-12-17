@@ -1,0 +1,17 @@
+{
+  "name": "BroCheck — Spend Smart, Roast Hard",
+  "short_name": "BroCheck",
+  "description": "Gen Z micro-budgeting, AI expense roaster, and 1-click friend bill splitter.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#07090E",
+  "theme_color": "#07090E",
+  "icons": [
+    {
+      "src": "/brocheck-logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

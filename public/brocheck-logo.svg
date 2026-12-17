@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="36" y1="24" x2="476" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#191E2E"/>
+      <stop offset="55%" stop-color="#0C1019"/>
+      <stop offset="100%" stop-color="#07090E"/>
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#C8FF3D" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#22C55E" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="#8B5CF6" stop-opacity="0.85"/>
+    </linearGradient>
+    <radialGradient id="clapGlow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(256 178) scale(170)">
+      <stop offset="0%" stop-color="#C8FF3D" stop-opacity="0.32"/>
+      <stop offset="55%" stop-color="#8B5CF6" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#07090E" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="broLeft" x1="100" y1="145" x2="248" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#DCFF6B"/>
+      <stop offset="55%" stop-color="#4ADE80"/>
+      <stop offset="100%" stop-color="#059669"/>
+    </linearGradient>
+    <linearGradient id="broRight" x1="412" y1="145" x2="264" y2="390" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F3E8FF"/>
+      <stop offset="50%" stop-color="#A78BFA"/>
+      <stop offset="100%" stop-color="#6D28D9"/>
+    </linearGradient>
+    <linearGradient id="sparkGrad" x1="210" y1="88" x2="302" y2="155" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FEF08A"/>
+      <stop offset="100%" stop-color="#C8FF3D"/>
+    </linearGradient>
+    <filter id="dropShadow" x="-12%" y="-12%" width="124%" height="124%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+  </defs>
+
+  <!-- Squircle Base -->
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#bgGrad)"/>
+  <rect x="16" y="16" width="480" height="480" rx="116" fill="url(#clapGlow)"/>
+  <rect x="20" y="20" width="472" height="472" rx="112" stroke="url(#rimGrad)" stroke-width="5"/>
+  <rect x="56" y="56" width="400" height="400" rx="84" stroke="#FFFFFF" stroke-opacity="0.06" stroke-width="2"/>
+
+  <!-- High-Five / Clap Impact Rays -->
+  <g stroke="url(#sparkGrad)" stroke-width="12" stroke-linecap="round">
+    <path d="M256 84V118"/>
+    <path d="M202 102L222 128"/>
+    <path d="M310 102L290 128"/>
+  </g>
+  <circle cx="256" cy="176" r="24" fill="#FEF08A" fill-opacity="0.22"/>
+
+  <g filter="url(#dropShadow)">
+    <!-- Left Friend (Neon Lime-Emerald) -->
+    <circle cx="154" cy="202" r="34" fill="url(#broLeft)"/>
+    <path d="M96 368C96 300 130 256 178 256C202 256 218 272 214 300L202 372C200 384 190 392 178 392H118C105 392 96 382 96 368Z" fill="url(#broLeft)"/>
+    <!-- Left Raised Clapping Arm & Palm -->
+    <path d="M186 276C212 246 230 216 244 180" stroke="url(#broLeft)" stroke-width="32" stroke-linecap="round"/>
+    <rect x="234" y="148" width="22" height="48" rx="11" transform="rotate(14 245 172)" fill="#D9FF5B"/>
+
+    <!-- Right Friend (Electric Violet) -->
+    <circle cx="358" cy="202" r="34" fill="url(#broRight)"/>
+    <path d="M416 368C416 300 382 256 334 256C310 256 294 272 298 300L310 372C312 384 322 392 334 392H394C407 392 416 382 416 368Z" fill="url(#broRight)"/>
+    <!-- Right Raised Clapping Arm & Palm -->
+    <path d="M326 276C300 246 282 216 268 180" stroke="url(#broRight)" stroke-width="32" stroke-linecap="round"/>
+    <rect x="256" y="148" width="22" height="48" rx="11" transform="rotate(-14 267 172)" fill="#E9D5FF"/>
+  </g>
+
+  <!-- Crisp Clap Seam & Unity Check Arc -->
+  <path d="M256 146V198" stroke="#FFFFFF" stroke-width="4" stroke-linecap="round" stroke-opacity="0.85"/>
+  <path d="M148 416C205 446 307 446 364 416" stroke="url(#rimGrad)" stroke-width="10" stroke-linecap="round" stroke-opacity="0.75"/>
+</svg>

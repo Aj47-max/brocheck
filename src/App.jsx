@@ -1,0 +1,428 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, LogIn, LogOut } from 'lucide-react';
+import { BroCheckLogo } from './components/BroCheckLogo';
+import { HomeTab } from './components/HomeTab';
+import { SplitTab } from './components/SplitTab';
+import { GoalsTab } from './components/GoalsTab';
+import { WrappedTab } from './components/WrappedTab';
+import { AdminTab } from './components/AdminTab';
+import { SettingsModal } from './components/SettingsModal';
+import { AuthModal } from './components/AuthModal';
+import { ProCheckoutModal } from './components/ProCheckoutModal';
+import { generateRoast } from './data/roastEngine';
+import { DEFAULT_STATE, loadState, saveState, formatINR } from './data/storage';
+import { api, getStoredToken, setStoredToken } from './data/api';
+
+const BASE_TABS = [
+  { id: 'home', label: 'Vibe', Icon: Home },
+  { id: 'split', label: 'Split', Icon: Users },
+  { id: 'goals', label: 'Goals', Icon: Target },
+  { id: 'wrapped', label: 'Wrapped', Icon: Sparkles },
+];
+
+export default function App() {
+  const [state, setState] = useState(loadState);
+  const [activeTab, setActiveTab] = useState('home');
+  const [showSettings, setShowSettings] = useState(false);
+  const [showAuth, setShowAuth] = useState(false);
+  const [showCheckout, setShowCheckout] = useState(false);
+  const [toast, setToast] = useState('');
+
+  const [authUser, setAuthUser] = useState(null);
+  const [settings, setSettings] = useState({
+    merchantUpiId: 'ahirarjun47-8@oksbi',
+    merchantName: 'A. J • BroCheck',
+    proPriceMonthly: 29,
+    proPriceQuarterly: 79,
+  });
+
+  useEffect(() => {
+    saveState(state);
+  }, [state]);
+
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(''), 2800);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Load merchant UPI config & restore login session if token exists
+  useEffect(() => {
+    api
+      .getConfig()
+      .then((res) => {
+        if (res.settings) setSettings(res.settings);
+      })
+      .catch(() => {});
+
+    if (getStoredToken()) {
+      api
+        .me()
+        .then((res) => {
+          setAuthUser(res.user);
+          if (res.settings) setSettings(res.settings);
+        })
+        .catch(() => {
+          setStoredToken('');
+        });
+    }
+  }, []);
+
+  const effectiveProfile = {
+    ...state.profile,
+    name: authUser?.name || state.profile.name,
+    isPro: Boolean(authUser?.isPro),
+  };
+
+  const tabs =
+    authUser?.role === 'admin'
+      ? [...BASE_TABS, { id: 'admin', label: 'Admin', Icon: ShieldCheck }]
+      : BASE_TABS;
+
+  const latestRoast =
+    state.expenses[0]?.roast ||
+    'Abhi tak ek bhi kharcha log nahi hua. Kya baat hai, aaj pure Ambani discipline mein ho!';
+
+  function handleAuthSuccess(data) {
+    setStoredToken(data.token);
+    setAuthUser(data.user);
+    if (data.settings) setSettings(data.settings);
+    setShowAuth(false);
+    if (data.user.role === 'admin') {
+      setActiveTab('admin');
+      showToast(`Welcome Admin ${data.user.name} 👑`);
+    } else {
+      showToast(`Welcome ${data.user.name}! 👋`);
+    }
+  }
+
+  function handleLogout() {
+    setStoredToken('');
+    setAuthUser(null);
+    if (activeTab === 'admin') setActiveTab('home');
+    showToast('Logged out successfully');
+  }
+
+  function handleAddExpense({ title, amount, category }) {
+    const totalSpent = state.expenses.reduce((s, e) => s + Number(e.amount || 0), 0) + Number(amount);
+    const budgetRatio = effectiveProfile.monthlyBudget > 0 ? totalSpent / effectiveProfile.monthlyBudget : 0;
+    const roast = generateRoast({
+      amount,
+      category,
+      mode: effectiveProfile.roastMode,
+      budgetRatio,
+    });
+
+    const newItem = {
+      id: `exp-${Date.now()}`,
+      title,
+      amount: Number(amount),
+      category,
+      roast,
+      createdAt: new Date().toISOString(),
+    };
+
+    setState((prev) => ({
+      ...prev,
+      expenses: [newItem, ...prev.expenses],
+    }));
+    showToast(`Logged ${formatINR(amount)} • Roasted 🔥`);
+  }
+
+  function handleDeleteExpense(id) {
+    setState((prev) => ({
+      ...prev,
+      expenses: prev.expenses.filter((e) => e.id !== id),
+    }));
+    showToast('Expense removed');
+  }
+
+  function handleChangeRoastMode(modeId) {
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, roastMode: modeId },
+    }));
+    showToast(`Switched to ${modeId.toUpperCase()} roast mode!`);
+  }
+
+  function handleBoostStreak() {
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, streakDays: prev.profile.streakDays + 1 },
+    }));
+    showToast('🔥 +1 Day Streak! Keep saving bro');
+  }
+
+  function handleAddSplit({ group, title, totalAmount, friends }) {
+    const newSplit = {
+      id: `spl-${Date.now()}`,
+      group,
+      title,
+      totalAmount: Number(totalAmount),
+      friends,
+      paidBy: 'You',
+      settledFriends: [],
+      createdAt: new Date().toISOString(),
+    };
+    setState((prev) => ({
+      ...prev,
+      splits: [newSplit, ...prev.splits],
+    }));
+    showToast('Split created! Ping your bros 💸');
+  }
+
+  function handleToggleSettled(splitId, friendName) {
+    setState((prev) => ({
+      ...prev,
+      splits: prev.splits.map((s) => {
+        if (s.id !== splitId) return s;
+        const exists = s.settledFriends.includes(friendName);
+        return {
+          ...s,
+          settledFriends: exists
+            ? s.settledFriends.filter((f) => f !== friendName)
+            : [...s.settledFriends, friendName],
+        };
+      }),
+    }));
+  }
+
+  function handleDeleteSplit(id) {
+    setState((prev) => ({
+      ...prev,
+      splits: prev.splits.filter((s) => s.id !== id),
+    }));
+    showToast('Split deleted');
+  }
+
+  function handleSaveToGoal(goalId, addAmount) {
+    setState((prev) => ({
+      ...prev,
+      goals: prev.goals.map((g) =>
+        g.id === goalId ? { ...g, saved: g.saved + Number(addAmount) } : g
+      ),
+    }));
+    showToast(`+${formatINR(addAmount)} added to goal 🎯`);
+  }
+
+  function handleAddGoal({ title, target, emoji }) {
+    const newGoal = {
+      id: `goal-${Date.now()}`,
+      title,
+      target: Number(target),
+      saved: 0,
+      emoji,
+    };
+    setState((prev) => ({
+      ...prev,
+      goals: [newGoal, ...prev.goals],
+    }));
+    showToast('New goal created!');
+  }
+
+  function handleDeleteGoal(id) {
+    setState((prev) => ({
+      ...prev,
+      goals: prev.goals.filter((g) => g.id !== id),
+    }));
+  }
+
+  function handleToggleNoSpendDay(index) {
+    setState((prev) => {
+      const nextDays = [...prev.profile.noSpendDays];
+      nextDays[index] = !nextDays[index];
+      return {
+        ...prev,
+        profile: { ...prev.profile, noSpendDays: nextDays },
+      };
+    });
+  }
+
+  function handleUnlockAdPreview() {
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, adPreviewUnlocked: true, roastMode: 'shark' },
+    }));
+    showToast('🎬 Rewarded Ad Watched! Shark Tank Mode Unlocked');
+  }
+
+  function handleSaveSettings(updates) {
+    setState((prev) => ({
+      ...prev,
+      profile: { ...prev.profile, ...updates },
+    }));
+    showToast('Settings saved ✅');
+  }
+
+  function handleResetDemo() {
+    setState(DEFAULT_STATE);
+    setShowSettings(false);
+    showToast('Demo data reset!');
+  }
+
+  return (
+    <div className="app-shell">
+      <div className="ambient-glow glow-1" />
+      <div className="ambient-glow glow-2" />
+
+      {/* Top Header */}
+      <header className="top-bar">
+        <BroCheckLogo size={38} showText={true} isPro={effectiveProfile.isPro} />
+        <div className="top-actions">
+          {authUser ? (
+            <button
+              type="button"
+              className="auth-pill-btn signed-in"
+              onClick={handleLogout}
+              title={`Logged in as ${authUser.email} (Tap to logout)`}
+            >
+              {authUser.role === 'admin' ? <ShieldCheck size={14} /> : <Crown size={14} />}
+              <span>{authUser.role === 'admin' ? 'Admin' : authUser.name.split(' ')[0]}</span>
+              <LogOut size={13} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="auth-pill-btn"
+              onClick={() => setShowAuth(true)}
+            >
+              <LogIn size={14} />
+              <span>Login</span>
+            </button>
+          )}
+          <button
+            type="button"
+            className="icon-circle-btn"
+            onClick={() => setShowSettings(true)}
+            aria-label="Settings"
+          >
+            <Settings size={18} />
+          </button>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="main-scroll">
+        {!authUser && (
+          <div className="auth-banner">
+            <div>
+              <strong>Customer / Admin Login</strong>
+              <span>UPI Pro subscription &amp; Admin panel ke liye login karein</span>
+            </div>
+            <button type="button" className="text-btn" onClick={() => setShowAuth(true)}>
+              Sign In
+            </button>
+          </div>
+        )}
+
+        {activeTab === 'home' && (
+          <HomeTab
+            profile={effectiveProfile}
+            expenses={state.expenses}
+            latestRoast={latestRoast}
+            onAddExpense={handleAddExpense}
+            onDeleteExpense={handleDeleteExpense}
+            onChangeRoastMode={handleChangeRoastMode}
+            onOpenPro={() => setShowCheckout(true)}
+            onBoostStreak={handleBoostStreak}
+          />
+        )}
+        {activeTab === 'split' && (
+          <SplitTab
+            profile={effectiveProfile}
+            splits={state.splits}
+            onAddSplit={handleAddSplit}
+            onToggleSettled={handleToggleSettled}
+            onDeleteSplit={handleDeleteSplit}
+            showToast={showToast}
+          />
+        )}
+        {activeTab === 'goals' && (
+          <GoalsTab
+            profile={effectiveProfile}
+            goals={state.goals}
+            onSaveToGoal={handleSaveToGoal}
+            onAddGoal={handleAddGoal}
+            onDeleteGoal={handleDeleteGoal}
+            onToggleNoSpendDay={handleToggleNoSpendDay}
+          />
+        )}
+        {activeTab === 'wrapped' && (
+          <WrappedTab
+            profile={effectiveProfile}
+            settings={settings}
+            expenses={state.expenses}
+            onOpenCheckout={() => setShowCheckout(true)}
+            onUnlockAdPreview={handleUnlockAdPreview}
+            showToast={showToast}
+          />
+        )}
+        {activeTab === 'admin' && authUser?.role === 'admin' && (
+          <AdminTab
+            onSettingsUpdated={(next) => setSettings(next)}
+            showToast={showToast}
+          />
+        )}
+      </main>
+
+      {/* Toast */}
+      {toast && <div className="toast-pill">{toast}</div>}
+
+      {/* Bottom Dock Navigation */}
+      <nav
+        className="bottom-nav"
+        style={{ gridTemplateColumns: `repeat(${tabs.length}, 1fr)` }}
+        aria-label="Main navigation"
+      >
+        {tabs.map(({ id, label, Icon }) => {
+          const active = activeTab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              className={`nav-item ${active ? 'active' : ''}`}
+              onClick={() => setActiveTab(id)}
+            >
+              <Icon size={20} strokeWidth={active ? 2.4 : 1.9} />
+              <span>{label}</span>
+            </button>
+          );
+        })}
+      </nav>
+
+      {showSettings && (
+        <SettingsModal
+          profile={effectiveProfile}
+          onSave={handleSaveSettings}
+          onReset={handleResetDemo}
+          onClose={() => setShowSettings(false)}
+        />
+      )}
+
+      {showAuth && (
+        <AuthModal
+          onSuccess={handleAuthSuccess}
+          onClose={() => setShowAuth(false)}
+        />
+      )}
+
+      {showCheckout && (
+        <ProCheckoutModal
+          user={authUser}
+          settings={settings}
+          onClose={() => setShowCheckout(false)}
+          onRequireAuth={() => {
+            setShowCheckout(false);
+            setShowAuth(true);
+          }}
+          onPaymentSubmitted={() => {}}
+          showToast={showToast}
+        />
+      )}
+    </div>
+  );
+}

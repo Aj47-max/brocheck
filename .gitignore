@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.env
+server/.secret
+server/db.json
+android-brocheck-app/build/
+android-brocheck-app/assets/www/
+*.jks
+*.keystore
+*.apk
+.DS_Store

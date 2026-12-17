@@ -1,0 +1,176 @@
+import React, { useState } from 'react';
+import { Target, Plus, Sparkles, Check, Trash2 } from 'lucide-react';
+import { formatINR } from '../data/storage';
+
+const DAY_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+const GOAL_EMOJIS = ['🏝️', '👟', '📱', '🎧', '🏍️', '💻'];
+
+export function GoalsTab({ profile, goals, onSaveToGoal, onAddGoal, onDeleteGoal, onToggleNoSpendDay }) {
+  const [showGoalModal, setShowGoalModal] = useState(false);
+  const [title, setTitle] = useState('');
+  const [target, setTarget] = useState('');
+  const [emoji, setEmoji] = useState('🏝️');
+
+  function handleCreateGoal(e) {
+    e.preventDefault();
+    const t = Number(target);
+    if (!title.trim() || !t || t <= 0) return;
+    onAddGoal({ title: title.trim(), target: t, emoji });
+    setTitle('');
+    setTarget('');
+    setShowGoalModal(false);
+  }
+
+  const noSpendCount = profile.noSpendDays.filter(Boolean).length;
+
+  return (
+    <div className="tab-content">
+      {/* 7-Day No-Spend Challenge */}
+      <section className="challenge-card">
+        <div className="section-head">
+          <div>
+            <span className="eyebrow">GAMIFIED HABIT</span>
+            <h3>7-Day No-Spend Challenge</h3>
+          </div>
+          <span className="streak-badge">{noSpendCount}/7 Days</span>
+        </div>
+        <p className="muted-sub">
+          Jis din faltu kharcha na ho, us din tap karke tick maaro aur streak bachao!
+        </p>
+        <div className="days-grid">
+          {DAY_LABELS.map((day, idx) => {
+            const checked = Boolean(profile.noSpendDays[idx]);
+            return (
+              <button
+                key={idx}
+                type="button"
+                className={`day-pill ${checked ? 'checked' : ''}`}
+                onClick={() => onToggleNoSpendDay(idx)}
+              >
+                <span className="day-letter">{day}</span>
+                <span className="day-check">{checked ? <Check size={14} /> : '·'}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Goals Header */}
+      <section className="section-block">
+        <div className="section-head">
+          <h3>🎯 Savings Goals</h3>
+          <button type="button" className="text-btn" onClick={() => setShowGoalModal(true)}>
+            <Plus size={15} /> New Goal
+          </button>
+        </div>
+
+        <div className="goals-list">
+          {goals.map((g) => {
+            const pct = Math.min(100, Math.round((g.saved / g.target) * 100));
+            const completed = g.saved >= g.target;
+            return (
+              <div key={g.id} className={`goal-card ${completed ? 'completed' : ''}`}>
+                <div className="goal-top">
+                  <div className="goal-title-wrap">
+                    <span className="goal-emoji">{g.emoji}</span>
+                    <div>
+                      <h4>{g.title}</h4>
+                      <span className="goal-sub">
+                        {formatINR(g.saved)} saved of {formatINR(g.target)}
+                      </span>
+                    </div>
+                  </div>
+                  <div className="goal-right">
+                    <span className="goal-pct">{pct}%</span>
+                    <button
+                      type="button"
+                      className="icon-del-btn"
+                      onClick={() => onDeleteGoal(g.id)}
+                      aria-label="Delete goal"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="progress-track">
+                  <div className="progress-fill" style={{ width: `${pct}%` }} />
+                </div>
+
+                {completed ? (
+                  <div className="goal-done-banner">
+                    <Sparkles size={15} /> Goal Unlocked! Party time bro 🎉
+                  </div>
+                ) : (
+                  <div className="goal-actions">
+                    <button type="button" className="save-chip" onClick={() => onSaveToGoal(g.id, 50)}>
+                      + ₹50
+                    </button>
+                    <button type="button" className="save-chip" onClick={() => onSaveToGoal(g.id, 100)}>
+                      + ₹100
+                    </button>
+                    <button type="button" className="save-chip accent" onClick={() => onSaveToGoal(g.id, 500)}>
+                      + ₹500
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {showGoalModal && (
+        <div className="modal-backdrop" onClick={() => setShowGoalModal(false)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>Naya Goal Set Karo 🎯</h3>
+              <button type="button" className="close-x" onClick={() => setShowGoalModal(false)}>
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleCreateGoal} className="stack-form">
+              <div className="emoji-picker">
+                {GOAL_EMOJIS.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    className={`emoji-opt ${emoji === em ? 'active' : ''}`}
+                    onClick={() => setEmoji(em)}
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+              <label>
+                <span>Goal Name</span>
+                <input
+                  type="text"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                  placeholder="e.g. AirPods / Manali Trip"
+                  required
+                />
+              </label>
+              <label>
+                <span>Target Amount (₹)</span>
+                <input
+                  type="number"
+                  min="100"
+                  inputMode="numeric"
+                  value={target}
+                  onChange={(e) => setTarget(e.target.value)}
+                  placeholder="e.g. 5000"
+                  required
+                />
+              </label>
+              <button type="submit" className="primary-cta">
+                <Target size={16} /> Start Saving
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

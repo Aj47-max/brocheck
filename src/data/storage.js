@@ -1,0 +1,122 @@
+const STORAGE_KEY = 'brocheck_state_v1';
+
+export const DEFAULT_STATE = {
+  profile: {
+    name: 'Aarav',
+    monthlyBudget: 8000,
+    upiId: 'aarav@okicici',
+    roastMode: 'bestie',
+    isPro: false,
+    adPreviewUnlocked: false,
+    streakDays: 4,
+    noSpendDays: [true, true, false, true, true, false, false],
+  },
+  expenses: [
+    {
+      id: 'exp-1',
+      title: 'Iced Vietnamese Coffee',
+      amount: 180,
+      category: 'chai',
+      roast: '₹180 ki coffee? Tapri wala Raju bhaiya ro raha hai kone mein.',
+      createdAt: new Date(Date.now() - 2 * 3600 * 1000).toISOString(),
+    },
+    {
+      id: 'exp-2',
+      title: 'Tandoori Momos + Coke',
+      amount: 140,
+      category: 'food',
+      roast: '₹140 ka khana? Aaj momos khaye, kal dost ke tiffin pe nazar rakhega.',
+      createdAt: new Date(Date.now() - 6 * 3600 * 1000).toISOString(),
+    },
+    {
+      id: 'exp-3',
+      title: 'Metro + Auto to College',
+      amount: 95,
+      category: 'travel',
+      roast: '₹95 cab/auto mein? Thoda jaldi nikalta toh paise bach jaate!',
+      createdAt: new Date(Date.now() - 26 * 3600 * 1000).toISOString(),
+    },
+  ],
+  splits: [
+    {
+      id: 'spl-1',
+      group: 'Hostel Gang',
+      title: 'Late Night Pizza Party',
+      totalAmount: 720,
+      friends: ['Rohan', 'Kabir', 'Meera'],
+      paidBy: 'You',
+      settledFriends: ['Meera'],
+      createdAt: new Date(Date.now() - 18 * 3600 * 1000).toISOString(),
+    },
+    {
+      id: 'spl-2',
+      group: 'Cafe Hangout',
+      title: 'Cold Coffee & Fries',
+      totalAmount: 480,
+      friends: ['Rohan', 'Ananya'],
+      paidBy: 'You',
+      settledFriends: [],
+      createdAt: new Date(Date.now() - 42 * 3600 * 1000).toISOString(),
+    },
+  ],
+  goals: [
+    {
+      id: 'goal-1',
+      title: 'Goa Trip Fund',
+      emoji: '🏝️',
+      target: 12000,
+      saved: 4200,
+    },
+    {
+      id: 'goal-2',
+      title: 'Chunky Sneakers',
+      emoji: '👟',
+      target: 4500,
+      saved: 2150,
+    },
+  ],
+};
+
+export function loadState() {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_STATE;
+    const parsed = JSON.parse(raw);
+    return {
+      ...DEFAULT_STATE,
+      ...parsed,
+      profile: { ...DEFAULT_STATE.profile, ...(parsed.profile || {}) },
+      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : DEFAULT_STATE.expenses,
+      splits: Array.isArray(parsed.splits) ? parsed.splits : DEFAULT_STATE.splits,
+      goals: Array.isArray(parsed.goals) ? parsed.goals : DEFAULT_STATE.goals,
+    };
+  } catch {
+    return DEFAULT_STATE;
+  }
+}
+
+export function saveState(state) {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+export function formatINR(num) {
+  return '₹' + Math.round(Number(num) || 0).toLocaleString('en-IN');
+}
+
+export function buildUpiLink(upiId, name, amount, note) {
+  const pa = encodeURIComponent(upiId || 'brocheck@upi');
+  const pn = encodeURIComponent(name || 'BroCheck User');
+  const am = encodeURIComponent(String(Math.round(amount)));
+  const tn = encodeURIComponent(note || 'BroCheck Split');
+  return `upi://pay?pa=${pa}&pn=${pn}&am=${am}&cu=INR&tn=${tn}`;
+}
+
+export function buildWhatsAppReminder({ friendName, amount, title, upiId, senderName }) {
+  const upiText = upiId ? `\nUPI ID: ${upiId}` : '';
+  const msg = `Yo ${friendName} 👋\nBroCheck reminder: "${title}" ka tera hissa ₹${Math.round(amount)} banta hai 💸\nJaldi bhej de warna Interest mein 1 plate momos extra lunga 😭${upiText}\n— ${senderName || 'Your Bro'}`;
+  return `https://wa.me/?text=${encodeURIComponent(msg)}`;
+}

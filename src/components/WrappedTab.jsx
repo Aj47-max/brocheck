@@ -1,0 +1,199 @@
+import React, { useMemo } from 'react';
+import { Download, Crown, Gift, PlayCircle, Copy, Sparkles } from 'lucide-react';
+import { CATEGORIES, STUDENT_DEALS, getWrappedPersona } from '../data/roastEngine';
+import { formatINR } from '../data/storage';
+import { BroCheckLogo } from './BroCheckLogo';
+
+export function WrappedTab({ profile, settings, expenses, onOpenCheckout, onUnlockAdPreview, showToast }) {
+  const totalSpent = useMemo(
+    () => expenses.reduce((sum, e) => sum + Number(e.amount || 0), 0),
+    [expenses]
+  );
+
+  const topCategory = useMemo(() => {
+    const totals = {};
+    expenses.forEach((e) => {
+      totals[e.category] = (totals[e.category] || 0) + Number(e.amount || 0);
+    });
+    const bestId = Object.entries(totals).sort((a, b) => b[1] - a[1])[0]?.[0] || 'chai';
+    const cat = CATEGORIES.find((c) => c.id === bestId) || CATEGORIES[0];
+    return { ...cat, amount: totals[bestId] || 0 };
+  }, [expenses]);
+
+  const persona = useMemo(() => getWrappedPersona(expenses), [expenses]);
+
+  function downloadWrappedCard() {
+    const canvas = document.createElement('canvas');
+    canvas.width = 900;
+    canvas.height = 1200;
+    const ctx = canvas.getContext('2d');
+
+    const grad = ctx.createLinearGradient(0, 0, 900, 1200);
+    grad.addColorStop(0, '#131827');
+    grad.addColorStop(0.5, '#090C14');
+    grad.addColorStop(1, '#1A112E');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 900, 1200);
+
+    ctx.fillStyle = 'rgba(200, 255, 61, 0.14)';
+    ctx.beginPath();
+    ctx.arc(180, 220, 260, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(139, 92, 246, 0.18)';
+    ctx.beginPath();
+    ctx.arc(740, 960, 280, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#C8FF3D';
+    ctx.font = 'bold 34px sans-serif';
+    ctx.fillText('BROCHECK WRAPPED • 2026', 72, 110);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 58px sans-serif';
+    ctx.fillText(`${profile.name}'s Kharcha Report`, 72, 195);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+    ctx.fillRect(72, 260, 756, 220);
+    ctx.fillStyle = '#C8FF3D';
+    ctx.font = 'bold 42px sans-serif';
+    ctx.fillText(persona.title, 104, 345);
+    ctx.fillStyle = '#CBD5E1';
+    ctx.font = '28px sans-serif';
+    ctx.fillText(persona.subtitle, 104, 410);
+
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '28px sans-serif';
+    ctx.fillText('TOTAL SPENT THIS MONTH', 72, 580);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 88px sans-serif';
+    ctx.fillText(formatINR(totalSpent), 72, 675);
+
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '28px sans-serif';
+    ctx.fillText('BIGGEST MONEY PIT', 72, 790);
+    ctx.fillStyle = '#A78BFA';
+    ctx.font = 'bold 46px sans-serif';
+    ctx.fillText(`${topCategory.emoji} ${topCategory.label} (${formatINR(topCategory.amount)})`, 72, 855);
+
+    ctx.fillStyle = '#94A3B8';
+    ctx.font = '28px sans-serif';
+    ctx.fillText('SAVINGS STREAK', 72, 965);
+    ctx.fillStyle = '#4ADE80';
+    ctx.font = 'bold 46px sans-serif';
+    ctx.fillText(`🔥 ${profile.streakDays} Days Strong`, 72, 1030);
+
+    if (!profile.isPro) {
+      ctx.fillStyle = 'rgba(255,255,255,0.45)';
+      ctx.font = '24px sans-serif';
+      ctx.fillText('Made with BroCheck App • Track Smart, Roast Hard', 72, 1135);
+    }
+
+    const link = document.createElement('a');
+    link.download = `brocheck-wrapped-${profile.name.toLowerCase()}.png`;
+    link.href = canvas.toDataURL('image/png');
+    link.click();
+    showToast('Wrapped Story Card downloaded! Share on Insta 🚀');
+  }
+
+  function handleCopyCode(brand, code) {
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(code).catch(() => {});
+    }
+    showToast(`${brand} code "${code}" copied!`);
+  }
+
+  return (
+    <div className="tab-content">
+      {/* Viral Shareable Wrapped Card */}
+      <section className="wrapped-poster">
+        <div className="wrapped-top">
+          <BroCheckLogo size={34} showText={true} isPro={profile.isPro} />
+          <span className="wrapped-pill">WRAPPED</span>
+        </div>
+
+        <div className="wrapped-persona">
+          <span className="eyebrow">{profile.name.toUpperCase()} KA VIBE</span>
+          <h2>{persona.title}</h2>
+          <p>{persona.subtitle}</p>
+        </div>
+
+        <div className="wrapped-metrics">
+          <div className="w-metric">
+            <span>Total Kharcha</span>
+            <strong>{formatINR(totalSpent)}</strong>
+          </div>
+          <div className="w-metric">
+            <span>Top Money Pit</span>
+            <strong>
+              {topCategory.emoji} {formatINR(topCategory.amount)}
+            </strong>
+          </div>
+        </div>
+
+        <button type="button" className="primary-cta" onClick={downloadWrappedCard}>
+          <Download size={16} /> Download Story Card (PNG)
+        </button>
+      </section>
+
+      {/* UPI Subscription Card */}
+      <section className="pro-card">
+        <div className="pro-head">
+          <div className="pro-badge">
+            <Crown size={15} /> BroCheck PRO
+          </div>
+          <span className="pro-price">{formatINR(settings.proPriceMonthly)} / month</span>
+        </div>
+        <h3>Unlock Shark Tank Mode &amp; HD Wrapped</h3>
+        <ul className="pro-perks">
+          <li>🦈 Brutal Shark Tank AI Roasts</li>
+          <li>♾️ Unlimited Friend Split Groups</li>
+          <li>✨ Watermark-Free Insta Story Wrapped</li>
+        </ul>
+
+        <div className="pro-cta-row">
+          <button type="button" className="primary-cta" onClick={onOpenCheckout}>
+            <Sparkles size={15} />
+            {profile.isPro ? 'Pro Active ✅ (View UPI Pass)' : `Pay ${formatINR(settings.proPriceMonthly)} via UPI & Unlock Pro`}
+          </button>
+          {!profile.isPro && !profile.adPreviewUnlocked && (
+            <button type="button" className="secondary-cta" onClick={onUnlockAdPreview}>
+              <PlayCircle size={15} /> Watch Ad = Free Shark Mode Preview
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Student Affiliate Deals */}
+      <section className="section-block">
+        <div className="section-head">
+          <h3>
+            <Gift size={16} className="lime-icon" /> Student Deals &amp; Cashback
+          </h3>
+          <span className="muted-tag">Affiliate Revenue</span>
+        </div>
+
+        <div className="deals-list">
+          {STUDENT_DEALS.map((d) => (
+            <div key={d.id} className="deal-card">
+              <div>
+                <div className="deal-top">
+                  <strong>{d.brand}</strong>
+                  <span className="deal-badge">{d.badge}</span>
+                </div>
+                <p className="deal-offer">{d.offer}</p>
+              </div>
+              <button
+                type="button"
+                className="code-btn"
+                onClick={() => handleCopyCode(d.brand, d.code)}
+              >
+                <Copy size={13} /> {d.code}
+              </button>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
