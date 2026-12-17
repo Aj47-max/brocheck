@@ -5,6 +5,12 @@ import { formatINR } from '../data/storage';
 const DAY_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 const GOAL_EMOJIS = ['🏝️', '👟', '📱', '🎧', '🏍️', '💻'];
 
+const STARTER_GOALS = [
+  { title: 'Goa Trip Fund', emoji: '🏝️', target: 10000 },
+  { title: 'New Sneakers', emoji: '👟', target: 4000 },
+  { title: 'Gadget / Headphones', emoji: '🎧', target: 2500 },
+];
+
 export function GoalsTab({ profile, goals, onSaveToGoal, onAddGoal, onDeleteGoal, onToggleNoSpendDay }) {
   const [showGoalModal, setShowGoalModal] = useState(false);
   const [title, setTitle] = useState('');
@@ -21,7 +27,7 @@ export function GoalsTab({ profile, goals, onSaveToGoal, onAddGoal, onDeleteGoal
     setShowGoalModal(false);
   }
 
-  const noSpendCount = profile.noSpendDays.filter(Boolean).length;
+  const noSpendCount = (profile.noSpendDays || []).filter(Boolean).length;
 
   return (
     <div className="tab-content">
@@ -29,17 +35,17 @@ export function GoalsTab({ profile, goals, onSaveToGoal, onAddGoal, onDeleteGoal
       <section className="challenge-card">
         <div className="section-head">
           <div>
-            <span className="eyebrow">GAMIFIED HABIT</span>
+            <span className="eyebrow">DAILY HABIT</span>
             <h3>7-Day No-Spend Challenge</h3>
           </div>
           <span className="streak-badge">{noSpendCount}/7 Days</span>
         </div>
         <p className="muted-sub">
-          Jis din faltu kharcha na ho, us din tap karke tick maaro aur streak bachao!
+          Daily Check-In karne par aaj ka din tick hota hai, ya jis din faltu kharcha na ho manually tap karein!
         </p>
         <div className="days-grid">
           {DAY_LABELS.map((day, idx) => {
-            const checked = Boolean(profile.noSpendDays[idx]);
+            const checked = Boolean(profile.noSpendDays?.[idx]);
             return (
               <button
                 key={idx}
@@ -64,60 +70,80 @@ export function GoalsTab({ profile, goals, onSaveToGoal, onAddGoal, onDeleteGoal
           </button>
         </div>
 
-        <div className="goals-list">
-          {goals.map((g) => {
-            const pct = Math.min(100, Math.round((g.saved / g.target) * 100));
-            const completed = g.saved >= g.target;
-            return (
-              <div key={g.id} className={`goal-card ${completed ? 'completed' : ''}`}>
-                <div className="goal-top">
-                  <div className="goal-title-wrap">
-                    <span className="goal-emoji">{g.emoji}</span>
-                    <div>
-                      <h4>{g.title}</h4>
-                      <span className="goal-sub">
-                        {formatINR(g.saved)} saved of {formatINR(g.target)}
-                      </span>
+        {goals.length === 0 ? (
+          <div className="empty-card">
+            <p style={{ margin: '0 0 12px' }}>
+              Abhi koi goal set nahi hai! 1-tap se student goal start karo:
+            </p>
+            <div className="starter-goals-grid">
+              {STARTER_GOALS.map((sg) => (
+                <button
+                  key={sg.title}
+                  type="button"
+                  className="save-chip accent"
+                  onClick={() => onAddGoal(sg)}
+                >
+                  {sg.emoji} {sg.title} ({formatINR(sg.target)})
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <div className="goals-list">
+            {goals.map((g) => {
+              const pct = Math.min(100, Math.round((g.saved / g.target) * 100));
+              const completed = g.saved >= g.target;
+              return (
+                <div key={g.id} className={`goal-card ${completed ? 'completed' : ''}`}>
+                  <div className="goal-top">
+                    <div className="goal-title-wrap">
+                      <span className="goal-emoji">{g.emoji}</span>
+                      <div>
+                        <h4>{g.title}</h4>
+                        <span className="goal-sub">
+                          {formatINR(g.saved)} saved of {formatINR(g.target)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="goal-right">
+                      <span className="goal-pct">{pct}%</span>
+                      <button
+                        type="button"
+                        className="icon-del-btn"
+                        onClick={() => onDeleteGoal(g.id)}
+                        aria-label="Delete goal"
+                      >
+                        <Trash2 size={14} />
+                      </button>
                     </div>
                   </div>
-                  <div className="goal-right">
-                    <span className="goal-pct">{pct}%</span>
-                    <button
-                      type="button"
-                      className="icon-del-btn"
-                      onClick={() => onDeleteGoal(g.id)}
-                      aria-label="Delete goal"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                </div>
 
-                <div className="progress-track">
-                  <div className="progress-fill" style={{ width: `${pct}%` }} />
-                </div>
+                  <div className="progress-track">
+                    <div className="progress-fill" style={{ width: `${pct}%` }} />
+                  </div>
 
-                {completed ? (
-                  <div className="goal-done-banner">
-                    <Sparkles size={15} /> Goal Unlocked! Party time bro 🎉
-                  </div>
-                ) : (
-                  <div className="goal-actions">
-                    <button type="button" className="save-chip" onClick={() => onSaveToGoal(g.id, 50)}>
-                      + ₹50
-                    </button>
-                    <button type="button" className="save-chip" onClick={() => onSaveToGoal(g.id, 100)}>
-                      + ₹100
-                    </button>
-                    <button type="button" className="save-chip accent" onClick={() => onSaveToGoal(g.id, 500)}>
-                      + ₹500
-                    </button>
-                  </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
+                  {completed ? (
+                    <div className="goal-done-banner">
+                      <Sparkles size={15} /> Goal Unlocked! Party time bro 🎉
+                    </div>
+                  ) : (
+                    <div className="goal-actions">
+                      <button type="button" className="save-chip" onClick={() => onSaveToGoal(g.id, 50)}>
+                        + ₹50
+                      </button>
+                      <button type="button" className="save-chip" onClick={() => onSaveToGoal(g.id, 100)}>
+                        + ₹100
+                      </button>
+                      <button type="button" className="save-chip accent" onClick={() => onSaveToGoal(g.id, 500)}>
+                        + ₹500
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {showGoalModal && (

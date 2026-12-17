@@ -1,16 +1,16 @@
 import React, { useState } from 'react';
-import { RotateCcw } from 'lucide-react';
+import { RotateCcw, Sparkles } from 'lucide-react';
 
-export function SettingsModal({ profile, onSave, onReset, onClose }) {
+export function SettingsModal({ profile, onSave, onResetFresh, onLoadDemo, onClose }) {
   const [name, setName] = useState(profile.name);
   const [monthlyBudget, setMonthlyBudget] = useState(String(profile.monthlyBudget));
-  const [upiId, setUpiId] = useState(profile.upiId);
+  const [upiId, setUpiId] = useState(profile.upiId || '');
 
   function handleSubmit(e) {
     e.preventDefault();
-    const budgetNum = Math.max(500, Number(monthlyBudget) || 8000);
+    const budgetNum = Math.max(500, Number(monthlyBudget) || 5000);
     onSave({
-      name: name.trim() || 'Bro',
+      name: name.trim() || 'Student',
       monthlyBudget: budgetNum,
       upiId: upiId.trim(),
     });
@@ -34,11 +34,11 @@ export function SettingsModal({ profile, onSave, onReset, onClose }) {
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              placeholder="Aarav"
+              placeholder="Your Name"
             />
           </label>
           <label>
-            <span>Monthly Budget (₹)</span>
+            <span>Monthly Pocket Money / Budget (₹)</span>
             <input
               type="number"
               min="500"
@@ -48,12 +48,12 @@ export function SettingsModal({ profile, onSave, onReset, onClose }) {
             />
           </label>
           <label>
-            <span>Your UPI ID (for Split Pay Links)</span>
+            <span>Your UPI ID (for Friend Split Links)</span>
             <input
               type="text"
               value={upiId}
               onChange={(e) => setUpiId(e.target.value)}
-              placeholder="name@okaxis"
+              placeholder="yourname@okaxis"
             />
           </label>
           <button type="submit" className="primary-cta">
@@ -61,8 +61,12 @@ export function SettingsModal({ profile, onSave, onReset, onClose }) {
           </button>
         </form>
 
-        <button type="button" className="danger-outline-btn" onClick={onReset}>
-          <RotateCcw size={14} /> Reset Demo Data
+        <button type="button" className="secondary-cta" style={{ marginTop: 10 }} onClick={onLoadDemo}>
+          <Sparkles size={14} /> Load Sample Demo Data
+        </button>
+
+        <button type="button" className="danger-outline-btn" onClick={onResetFresh}>
+          <RotateCcw size={14} /> Reset Fresh (Clear All Data)
         </button>
       </div>
     </div>

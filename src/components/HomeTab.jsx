@@ -1,7 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { Flame, Plus, Trash2, Sparkles, Lock, Filter } from 'lucide-react';
+import { Flame, Plus, Trash2, Sparkles, Lock, Filter, CheckCircle2 } from 'lucide-react';
 import { CATEGORIES, QUICK_PRESETS, ROAST_MODES, getBrokeStatus } from '../data/roastEngine';
-import { formatINR } from '../data/storage';
+import { formatINR, getTodayKey, getYesterdayKey } from '../data/storage';
 
 export function HomeTab({
   profile,
@@ -11,7 +11,7 @@ export function HomeTab({
   onDeleteExpense,
   onChangeRoastMode,
   onOpenPro,
-  onBoostStreak,
+  onDailyCheckIn,
 }) {
   const [showCustomModal, setShowCustomModal] = useState(false);
   const [title, setTitle] = useState('');
@@ -30,6 +30,11 @@ export function HomeTab({
   const radius = 54;
   const circumference = 2 * Math.PI * radius;
   const dashOffset = circumference - (ringPct / 100) * circumference;
+
+  const todayKey = getTodayKey();
+  const checkedInToday = profile.lastCheckInDate === todayKey;
+  const nextStreakDay =
+    profile.lastCheckInDate === getYesterdayKey() ? (profile.streakDays || 0) + 1 : 1;
 
   const filteredExpenses = useMemo(() => {
     if (activeFilter === 'all') return expenses;
@@ -65,13 +70,13 @@ export function HomeTab({
       <section className={`hero-card tone-${status.tone}`}>
         <div className="hero-top-row">
           <div>
-            <span className="eyebrow">MONTHLY VIBE CHECK</span>
+            <span className="eyebrow">MONTHLY POCKET CHECK</span>
             <h2 className="hero-greeting">Yo {profile.name} 👋</h2>
           </div>
-          <button type="button" className="streak-pill" onClick={onBoostStreak} title="Tap to check-in today">
+          <div className={`streak-pill ${checkedInToday ? 'done' : ''}`}>
             <Flame size={15} />
-            <span>{profile.streakDays}d Streak</span>
-          </button>
+            <span>{profile.streakDays || 0}d Streak</span>
+          </div>
         </div>
 
         <div className="meter-layout">
@@ -101,10 +106,27 @@ export function HomeTab({
             </div>
             <div className="stat-line">
               <span className="stat-label">Total Spent</span>
-              <strong className="stat-val">{formatINR(totalSpent)} / {formatINR(profile.monthlyBudget)}</strong>
+              <strong className="stat-val">
+                {formatINR(totalSpent)} / {formatINR(profile.monthlyBudget)}
+              </strong>
             </div>
           </div>
         </div>
+
+        {/* Daily Check-In Bar */}
+        {checkedInToday ? (
+          <div className="daily-checkin-bar done">
+            <CheckCircle2 size={16} />
+            <span>
+              Day {profile.streakDays} Streak Secured Today! (Best: {profile.bestStreak || profile.streakDays}d) • Kal wapas aana
+            </span>
+          </div>
+        ) : (
+          <button type="button" className="daily-checkin-bar claim" onClick={onDailyCheckIn}>
+            <Flame size={16} />
+            <span>Daily Check-In: Claim Day {nextStreakDay} Streak 🔥</span>
+          </button>
+        )}
       </section>
 
       {/* AI Roast Card */}
@@ -190,7 +212,7 @@ export function HomeTab({
 
         {filteredExpenses.length === 0 ? (
           <div className="empty-card">
-            Koi kharcha nahi mila! Paisa bacha rahe ho kya? 🔥
+            Fresh account! Abhi ₹0 kharcha hai — upar se apna pehla kharcha log karo ya Daily Check-In claim karo 🚀
           </div>
         ) : (
           <div className="expense-list">

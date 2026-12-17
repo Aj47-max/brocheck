@@ -1663,6 +1663,45 @@ select {
   cursor: pointer;
 }
 
+.streak-pill.done {
+  border-color: rgba(34, 197, 94, 0.4);
+  background: rgba(34, 197, 94, 0.14);
+  color: #86efac;
+}
+
+.daily-checkin-bar {
+  margin-top: 14px;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.daily-checkin-bar.claim {
+  border: 1px solid rgba(200, 255, 61, 0.45);
+  background: linear-gradient(135deg, rgba(200, 255, 61, 0.2), rgba(34, 197, 94, 0.14));
+  color: var(--lime);
+  cursor: pointer;
+}
+
+.daily-checkin-bar.done {
+  border: 1px solid rgba(34, 197, 94, 0.28);
+  background: rgba(34, 197, 94, 0.1);
+  color: #86efac;
+  font-size: 0.76rem;
+}
+
+.starter-goals-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
 .approve-btn {
   border: 1px solid rgba(34, 197, 94, 0.4);
   background: rgba(34, 197, 94, 0.16);

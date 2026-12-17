@@ -1,14 +1,53 @@
-const STORAGE_KEY = 'brocheck_state_v1';
+export function getTodayKey(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
 
-export const DEFAULT_STATE = {
+export function getYesterdayKey() {
+  const dt = new Date();
+  dt.setDate(dt.getDate() - 1);
+  return getTodayKey(dt);
+}
+
+export function getTodayWeekdayIndex() {
+  // Monday = 0 .. Sunday = 6
+  const day = new Date().getDay();
+  return day === 0 ? 6 : day - 1;
+}
+
+export function createFreshStudentState(name = 'Student') {
+  return {
+    profile: {
+      name,
+      monthlyBudget: 5000,
+      upiId: '',
+      roastMode: 'bestie',
+      isPro: false,
+      adPreviewUnlocked: false,
+      streakDays: 0,
+      bestStreak: 0,
+      lastCheckInDate: null,
+      noSpendDays: [false, false, false, false, false, false, false],
+    },
+    expenses: [],
+    splits: [],
+    goals: [],
+  };
+}
+
+export const DEMO_STATE = {
   profile: {
-    name: 'Aarav',
+    name: 'Rohan',
     monthlyBudget: 8000,
-    upiId: 'aarav@okicici',
+    upiId: 'rohan@okicici',
     roastMode: 'bestie',
     isPro: false,
     adPreviewUnlocked: false,
     streakDays: 4,
+    bestStreak: 4,
+    lastCheckInDate: getYesterdayKey(),
     noSpendDays: [true, true, false, true, true, false, false],
   },
   expenses: [
@@ -43,20 +82,10 @@ export const DEFAULT_STATE = {
       group: 'Hostel Gang',
       title: 'Late Night Pizza Party',
       totalAmount: 720,
-      friends: ['Rohan', 'Kabir', 'Meera'],
+      friends: ['Aarav', 'Kabir', 'Meera'],
       paidBy: 'You',
       settledFriends: ['Meera'],
       createdAt: new Date(Date.now() - 18 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: 'spl-2',
-      group: 'Cafe Hangout',
-      title: 'Cold Coffee & Fries',
-      totalAmount: 480,
-      friends: ['Rohan', 'Ananya'],
-      paidBy: 'You',
-      settledFriends: [],
-      createdAt: new Date(Date.now() - 42 * 3600 * 1000).toISOString(),
     },
   ],
   goals: [
@@ -77,30 +106,66 @@ export const DEFAULT_STATE = {
   ],
 };
 
-export function loadState() {
+export function getStateKeyForUser(user) {
+  return user?.id ? `brocheck_user_state_${user.id}` : 'brocheck_user_state_guest';
+}
+
+export function loadStateForUser(user) {
+  const key = getStateKeyForUser(user);
+  const fallback =
+    user?.id === 'usr-cust-demo'
+      ? DEMO_STATE
+      : createFreshStudentState(user?.name || 'Student');
+
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return DEFAULT_STATE;
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     return {
-      ...DEFAULT_STATE,
+      ...fallback,
       ...parsed,
-      profile: { ...DEFAULT_STATE.profile, ...(parsed.profile || {}) },
-      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : DEFAULT_STATE.expenses,
-      splits: Array.isArray(parsed.splits) ? parsed.splits : DEFAULT_STATE.splits,
-      goals: Array.isArray(parsed.goals) ? parsed.goals : DEFAULT_STATE.goals,
+      profile: { ...fallback.profile, ...(parsed.profile || {}) },
+      expenses: Array.isArray(parsed.expenses) ? parsed.expenses : fallback.expenses,
+      splits: Array.isArray(parsed.splits) ? parsed.splits : fallback.splits,
+      goals: Array.isArray(parsed.goals) ? parsed.goals : fallback.goals,
     };
   } catch {
-    return DEFAULT_STATE;
+    return fallback;
   }
 }
 
-export function saveState(state) {
+export function saveStateForUser(user, state) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+    localStorage.setItem(getStateKeyForUser(user), JSON.stringify(state));
   } catch {
     // Ignore storage quota errors cleanly
   }
+}
+
+export function computeDailyCheckIn(profile) {
+  const today = getTodayKey();
+  const yesterday = getYesterdayKey();
+  if (profile.lastCheckInDate === today) {
+    return { changed: false, profile };
+  }
+  const nextStreak = profile.lastCheckInDate === yesterday ? (profile.streakDays || 0) + 1 : 1;
+  const nextBest = Math.max(profile.bestStreak || 0, nextStreak);
+  const dayIdx = getTodayWeekdayIndex();
+  const nextNoSpend = Array.isArray(profile.noSpendDays)
+    ? [...profile.noSpendDays]
+    : [false, false, false, false, false, false, false];
+  nextNoSpend[dayIdx] = true;
+
+  return {
+    changed: true,
+    profile: {
+      ...profile,
+      streakDays: nextStreak,
+      bestStreak: nextBest,
+      lastCheckInDate: today,
+      noSpendDays: nextNoSpend,
+    },
+  };
 }
 
 export function formatINR(num) {

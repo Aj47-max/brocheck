@@ -10,7 +10,14 @@ import { SettingsModal } from './components/SettingsModal';
 import { AuthModal } from './components/AuthModal';
 import { ProCheckoutModal } from './components/ProCheckoutModal';
 import { generateRoast } from './data/roastEngine';
-import { DEFAULT_STATE, loadState, saveState, formatINR } from './data/storage';
+import {
+  DEMO_STATE,
+  createFreshStudentState,
+  loadStateForUser,
+  saveStateForUser,
+  computeDailyCheckIn,
+  formatINR,
+} from './data/storage';
 import { api, getStoredToken, setStoredToken } from './data/api';
 
 const BASE_TABS = [
@@ -21,14 +28,14 @@ const BASE_TABS = [
 ];
 
 export default function App() {
-  const [state, setState] = useState(loadState);
+  const [authUser, setAuthUser] = useState(null);
+  const [state, setState] = useState(() => loadStateForUser(null));
   const [activeTab, setActiveTab] = useState('home');
   const [showSettings, setShowSettings] = useState(false);
   const [showAuth, setShowAuth] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
   const [toast, setToast] = useState('');
 
-  const [authUser, setAuthUser] = useState(null);
   const [settings, setSettings] = useState({
     merchantUpiId: 'ahirarjun47-8@oksbi',
     merchantName: 'A. J • BroCheck',
@@ -36,9 +43,10 @@ export default function App() {
     proPriceQuarterly: 79,
   });
 
+  // Save state isolated per logged-in user (or guest)
   useEffect(() => {
-    saveState(state);
-  }, [state]);
+    saveStateForUser(authUser, state);
+  }, [authUser, state]);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -64,6 +72,7 @@ export default function App() {
         .me()
         .then((res) => {
           setAuthUser(res.user);
+          setState(loadStateForUser(res.user));
           if (res.settings) setSettings(res.settings);
         })
         .catch(() => {
@@ -85,24 +94,27 @@ export default function App() {
 
   const latestRoast =
     state.expenses[0]?.roast ||
-    'Abhi tak ek bhi kharcha log nahi hua. Kya baat hai, aaj pure Ambani discipline mein ho!';
+    'Fresh start! Pehla kharcha log karo ya Daily Check-In claim karke streak shuru karo 🔥';
 
   function handleAuthSuccess(data) {
     setStoredToken(data.token);
     setAuthUser(data.user);
+    setState(loadStateForUser(data.user));
     if (data.settings) setSettings(data.settings);
     setShowAuth(false);
     if (data.user.role === 'admin') {
       setActiveTab('admin');
       showToast(`Welcome Admin ${data.user.name} 👑`);
     } else {
-      showToast(`Welcome ${data.user.name}! 👋`);
+      setActiveTab('home');
+      showToast(`Welcome ${data.user.name}! Fresh account ready 🚀`);
     }
   }
 
   function handleLogout() {
     setStoredToken('');
     setAuthUser(null);
+    setState(loadStateForUser(null));
     if (activeTab === 'admin') setActiveTab('home');
     showToast('Logged out successfully');
   }
@@ -126,10 +138,14 @@ export default function App() {
       createdAt: new Date().toISOString(),
     };
 
-    setState((prev) => ({
-      ...prev,
-      expenses: [newItem, ...prev.expenses],
-    }));
+    setState((prev) => {
+      const check = computeDailyCheckIn(prev.profile);
+      return {
+        ...prev,
+        profile: check.profile,
+        expenses: [newItem, ...prev.expenses],
+      };
+    });
     showToast(`Logged ${formatINR(amount)} • Roasted 🔥`);
   }
 
@@ -149,12 +165,16 @@ export default function App() {
     showToast(`Switched to ${modeId.toUpperCase()} roast mode!`);
   }
 
-  function handleBoostStreak() {
-    setState((prev) => ({
-      ...prev,
-      profile: { ...prev.profile, streakDays: prev.profile.streakDays + 1 },
-    }));
-    showToast('🔥 +1 Day Streak! Keep saving bro');
+  function handleDailyCheckIn() {
+    setState((prev) => {
+      const check = computeDailyCheckIn(prev.profile);
+      if (!check.changed) {
+        showToast('✅ Aaj ka check-in already done hai! Kal wapas aana');
+        return prev;
+      }
+      showToast(`🔥 Day ${check.profile.streakDays} Streak Claimed! Kal bhi aana`);
+      return { ...prev, profile: check.profile };
+    });
   }
 
   function handleAddSplit({ group, title, totalAmount, friends }) {
@@ -233,7 +253,7 @@ export default function App() {
 
   function handleToggleNoSpendDay(index) {
     setState((prev) => {
-      const nextDays = [...prev.profile.noSpendDays];
+      const nextDays = [...(prev.profile.noSpendDays || [false, false, false, false, false, false, false])];
       nextDays[index] = !nextDays[index];
       return {
         ...prev,
@@ -258,10 +278,22 @@ export default function App() {
     showToast('Settings saved ✅');
   }
 
-  function handleResetDemo() {
-    setState(DEFAULT_STATE);
+  function handleResetFresh() {
+    setState(createFreshStudentState(authUser?.name || 'Student'));
     setShowSettings(false);
-    showToast('Demo data reset!');
+    showToast('Account cleared to fresh 0% start! ✨');
+  }
+
+  function handleLoadDemo() {
+    setState({
+      ...DEMO_STATE,
+      profile: {
+        ...DEMO_STATE.profile,
+        name: authUser?.name || DEMO_STATE.profile.name,
+      },
+    });
+    setShowSettings(false);
+    showToast('Sample demo data loaded!');
   }
 
   return (
@@ -311,7 +343,7 @@ export default function App() {
           <div className="auth-banner">
             <div>
               <strong>Customer / Admin Login</strong>
-              <span>UPI Pro subscription &amp; Admin panel ke liye login karein</span>
+              <span>Apna fresh student account ya Admin panel ke liye sign in karein</span>
             </div>
             <button type="button" className="text-btn" onClick={() => setShowAuth(true)}>
               Sign In
@@ -328,7 +360,7 @@ export default function App() {
             onDeleteExpense={handleDeleteExpense}
             onChangeRoastMode={handleChangeRoastMode}
             onOpenPro={() => setShowCheckout(true)}
-            onBoostStreak={handleBoostStreak}
+            onDailyCheckIn={handleDailyCheckIn}
           />
         )}
         {activeTab === 'split' && (
@@ -398,7 +430,8 @@ export default function App() {
         <SettingsModal
           profile={effectiveProfile}
           onSave={handleSaveSettings}
-          onReset={handleResetDemo}
+          onResetFresh={handleResetFresh}
+          onLoadDemo={handleLoadDemo}
           onClose={() => setShowSettings(false)}
         />
       )}
