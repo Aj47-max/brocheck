@@ -28,6 +28,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
   const [smtpPass, setSmtpPass] = useState('');
   const [fromEmail, setFromEmail] = useState('');
   const [resendApiKey, setResendApiKey] = useState('');
+  const [testNotifyText, setTestNotifyText] = useState('Received ₹499 from Student via UPI');
   const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -97,6 +98,19 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
     }
   }
 
+  async function handleTestAutoVerify() {
+    try {
+      const res = await api.testAutoVerify({
+        title: 'Google Pay for Business',
+        text: testNotifyText,
+      });
+      showToast(res.matched ? `⚡ Auto-Approved: ${res.label}` : 'Webhook logged (koi matching pending order nahi mila)');
+      loadData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   async function handleReview(id, action) {
     try {
       await api.reviewPayment(id, action);
@@ -153,6 +167,8 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
   const payments = overview?.payments || [];
   const nominations = overview?.nominations || [];
   const superVotes = overview?.superVotes || [];
+  const autoVerifyLogs = overview?.autoVerifyLogs || [];
+  const autoVerify = overview?.settings?.autoVerify || {};
   const customers = overview?.customers || [];
 
   return (
@@ -340,6 +356,55 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
             <Save size={15} /> {saving ? 'Saving...' : 'Save UPI, Pricing & Email'}
           </button>
         </form>
+      </section>
+
+      {/* Rupeo Auto-Verify Webhook Setup */}
+      <section className="admin-panel-card">
+        <div className="section-head">
+          <h3>⚡ Rupeo Auto-Verify UPI Webhook</h3>
+          <span className="pay-status approved">READY</span>
+        </div>
+        <p className="muted-sub">
+          Apne <b>RupeoAutoVerify.apk</b> ya MacroDroid mein ye Base URL &amp; Keys daalein — GPay Business notification aate hi ₹10 / ₹29 / ₹499 orders automatic approve honge!
+        </p>
+
+        <div className="stack-form" style={{ marginTop: 10 }}>
+          <div className="utr-line">
+            Endpoint: <code>{window.location.origin}/api/v1/notify-payment</code>
+          </div>
+          <div className="utr-line">
+            X-Api-Key: <code>{autoVerify.apiKey || '—'}</code>
+          </div>
+          <div className="utr-line">
+            X-Api-Secret: <code>{autoVerify.apiSecret || '—'}</code>
+          </div>
+
+          <div className="join-code-form" style={{ marginTop: 4 }}>
+            <input
+              type="text"
+              value={testNotifyText}
+              onChange={(e) => setTestNotifyText(e.target.value)}
+              placeholder="Received ₹499 via UPI"
+            />
+            <button type="button" className="primary-cta compact" onClick={handleTestAutoVerify}>
+              Simulate
+            </button>
+          </div>
+
+          {autoVerifyLogs.length > 0 && (
+            <div className="my-pay-list" style={{ marginTop: 6 }}>
+              <span className="eyebrow">RECENT AUTO-VERIFY EVENTS</span>
+              {autoVerifyLogs.slice(0, 3).map((lg) => (
+                <div key={lg.id} className="my-pay-row">
+                  <span>{lg.summary}</span>
+                  <span className={`pay-status ${lg.matched ? 'approved' : 'pending'}`}>
+                    {lg.matched ? 'MATCHED' : 'LOGGED'}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </section>
 
       {/* Fun Contest ₹10 Super-Votes Queue */}

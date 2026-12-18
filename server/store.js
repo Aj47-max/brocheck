@@ -236,6 +236,11 @@ function createInitialDb() {
         fromEmail: '',
         resendApiKey: '',
       },
+      autoVerify: {
+        enabled: true,
+        apiKey: 'bc_key_' + crypto.randomBytes(10).toString('hex'),
+        apiSecret: 'bc_sec_' + crypto.randomBytes(18).toString('hex'),
+      },
     },
     users: [
       {
@@ -268,6 +273,7 @@ function createInitialDb() {
     payments: [],
     nominations: [],
     superVotes: [],
+    autoVerifyLogs: [],
     resetTokens: {},
     elections: [createSampleElection(), createSampleFunContest()],
   };
@@ -283,6 +289,18 @@ export function readDb() {
   let dirty = false;
 
   if (!db.settings) db.settings = {};
+  if (!db.settings.autoVerify) {
+    db.settings.autoVerify = {
+      enabled: true,
+      apiKey: 'bc_key_' + crypto.randomBytes(10).toString('hex'),
+      apiSecret: 'bc_sec_' + crypto.randomBytes(18).toString('hex'),
+    };
+    dirty = true;
+  }
+  if (!Array.isArray(db.autoVerifyLogs)) {
+    db.autoVerifyLogs = [];
+    dirty = true;
+  }
   if (!db.settings.proPlusPrice) {
     db.settings.proPlusPrice = 499;
     dirty = true;

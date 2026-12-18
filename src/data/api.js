@@ -898,6 +898,8 @@ export const api = {
     request('/api/admin/settings', { method: 'POST', body: JSON.stringify(payload) }),
   testAdminEmail: (to) =>
     request('/api/admin/test-email', { method: 'POST', body: JSON.stringify({ to }) }),
+  testAutoVerify: (payload) =>
+    request('/api/admin/test-autoverify', { method: 'POST', body: JSON.stringify(payload) }),
   reviewPayment: (id, action) =>
     request(`/api/admin/payments/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
   reviewNomination: (id, action) =>

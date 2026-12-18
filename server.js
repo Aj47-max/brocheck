@@ -78,12 +78,187 @@ function generateJoinCode() {
   return 'BC' + crypto.randomBytes(2).toString('hex').toUpperCase();
 }
 
+function parseUpiNotification(title = '', text = '') {
+  const combined = `${title} ${text}`;
+  const amtMatch = combined.match(/(?:₹|rs\.?|inr)\s*([0-9,]+(?:\.[0-9]{1,2})?)/i);
+  const amount = amtMatch ? Math.round(Number(amtMatch[1].replace(/,/g, ''))) : 0;
+  const utrMatch = combined.match(/\b(\d{12})\b/);
+  const utr = utrMatch ? utrMatch[1] : '';
+  return { amount, utr, combined: combined.slice(0, 240) };
+}
+
+function autoMatchAndApprove(db, { amount, utr, rawText }) {
+  const now = Date.now();
+  const maxAgeMs = 45 * 60 * 1000;
+
+  const isRecent = (iso) => now - new Date(iso || 0).getTime() <= maxAgeMs;
+
+  // 1. Exact UTR match first across payments, nominations, and superVotes
+  if (utr) {
+    const pay = (db.payments || []).find((p) => p.status === 'pending' && p.utr === utr);
+    if (pay) {
+      pay.status = 'approved';
+      pay.autoVerified = true;
+      pay.reviewedAt = new Date().toISOString();
+      const target = db.users.find((u) => u.id === pay.userId);
+      if (target) {
+        target.isPro = true;
+        if (pay.plan === 'pro_plus') {
+          target.isProPlus = true;
+          target.tier = 'pro_plus';
+        } else if (target.tier !== 'pro_plus') {
+          target.tier = 'pro';
+        }
+      }
+      return { matched: true, kind: 'subscription', id: pay.id, amount: pay.amount, label: `${pay.userName} (${pay.plan})` };
+    }
+
+    const nom = (db.nominations || []).find((n) => n.status === 'pending' && n.utr === utr);
+    if (nom) {
+      nom.status = 'approved';
+      nom.autoVerified = true;
+      nom.reviewedAt = new Date().toISOString();
+      const elec = (db.elections || []).find((e) => e.id === nom.electionId);
+      if (elec && !elec.candidates.some((c) => c.nominationId === nom.id)) {
+        elec.candidates.push({
+          id: `cand-${Date.now()}`,
+          nominationId: nom.id,
+          name: nom.candidateName,
+          badge: nom.badge,
+          tagline: nom.tagline,
+          emoji: nom.emoji || '🎓',
+          votes: 0,
+        });
+      }
+      return { matched: true, kind: 'nomination', id: nom.id, amount: nom.amount, label: `${nom.candidateName} (Candidate)` };
+    }
+
+    const sv = (db.superVotes || []).find((s) => s.status === 'pending' && s.utr === utr);
+    if (sv) {
+      sv.status = 'approved';
+      sv.autoVerified = true;
+      sv.reviewedAt = new Date().toISOString();
+      const elec = (db.elections || []).find((e) => e.id === sv.electionId);
+      const cand = elec?.candidates?.find((c) => c.id === sv.candidateId);
+      if (cand) {
+        cand.votes = Number(cand.votes || 0) + Number(sv.boostVotes || 5);
+        cand.superVotes = Number(cand.superVotes || 0) + 1;
+      }
+      return { matched: true, kind: 'super_vote', id: sv.id, amount: sv.amount, label: `+5 Votes to ${sv.candidateName}` };
+    }
+  }
+
+  // 2. Fallback: exact amount match on single/latest recent pending order (e.g. GPay notification without UTR)
+  if (amount > 0) {
+    const recentPay = (db.payments || []).find(
+      (p) => p.status === 'pending' && Number(p.amount) === amount && isRecent(p.createdAt)
+    );
+    if (recentPay) {
+      recentPay.status = 'approved';
+      recentPay.autoVerified = true;
+      recentPay.reviewedAt = new Date().toISOString();
+      const target = db.users.find((u) => u.id === recentPay.userId);
+      if (target) {
+        target.isPro = true;
+        if (recentPay.plan === 'pro_plus') {
+          target.isProPlus = true;
+          target.tier = 'pro_plus';
+        } else if (target.tier !== 'pro_plus') {
+          target.tier = 'pro';
+        }
+      }
+      return { matched: true, kind: 'subscription', id: recentPay.id, amount, label: `${recentPay.userName} (${recentPay.plan})` };
+    }
+
+    const recentNom = (db.nominations || []).find(
+      (n) => n.status === 'pending' && Number(n.amount) === amount && isRecent(n.createdAt)
+    );
+    if (recentNom) {
+      recentNom.status = 'approved';
+      recentNom.autoVerified = true;
+      recentNom.reviewedAt = new Date().toISOString();
+      const elec = (db.elections || []).find((e) => e.id === recentNom.electionId);
+      if (elec && !elec.candidates.some((c) => c.nominationId === recentNom.id)) {
+        elec.candidates.push({
+          id: `cand-${Date.now()}`,
+          nominationId: recentNom.id,
+          name: recentNom.candidateName,
+          badge: recentNom.badge,
+          tagline: recentNom.tagline,
+          emoji: recentNom.emoji || '🎓',
+          votes: 0,
+        });
+      }
+      return { matched: true, kind: 'nomination', id: recentNom.id, amount, label: `${recentNom.candidateName} (Candidate)` };
+    }
+
+    const recentSv = (db.superVotes || []).find(
+      (s) => s.status === 'pending' && Number(s.amount) === amount && isRecent(s.createdAt)
+    );
+    if (recentSv) {
+      recentSv.status = 'approved';
+      recentSv.autoVerified = true;
+      recentSv.reviewedAt = new Date().toISOString();
+      const elec = (db.elections || []).find((e) => e.id === recentSv.electionId);
+      const cand = elec?.candidates?.find((c) => c.id === recentSv.candidateId);
+      if (cand) {
+        cand.votes = Number(cand.votes || 0) + Number(recentSv.boostVotes || 5);
+        cand.superVotes = Number(cand.superVotes || 0) + 1;
+      }
+      return { matched: true, kind: 'super_vote', id: recentSv.id, amount, label: `+5 Votes to ${recentSv.candidateName}` };
+    }
+  }
+
+  return { matched: false, amount, utr, rawText };
+}
+
 async function handleApi(req, res, pathname) {
   const db = readDb();
 
+  // Rupeo Auto-Verify Compatible Endpoints (/api/v1/accounts & /api/v1/notify-payment)
+  if (req.method === 'GET' && pathname === '/api/v1/accounts') {
+    const key = String(req.headers['x-api-key'] || '');
+    const sec = String(req.headers['x-api-secret'] || '');
+    const av = db.settings?.autoVerify || {};
+    if (!av.enabled || key !== av.apiKey || sec !== av.apiSecret) {
+      return sendJson(res, 401, { error: 'Invalid Auto-Verify API Key or Secret' });
+    }
+    return sendJson(res, 200, {
+      data: [{ id: 'bc-upi-1', upi_id: db.settings.merchantUpiId, name: db.settings.merchantName }],
+    });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/v1/notify-payment') {
+    const key = String(req.headers['x-api-key'] || '');
+    const sec = String(req.headers['x-api-secret'] || '');
+    const av = db.settings?.autoVerify || {};
+    if (!av.enabled || key !== av.apiKey || sec !== av.apiSecret) {
+      return sendJson(res, 401, { error: 'Invalid Auto-Verify API Key or Secret' });
+    }
+    const body = await readBody(req);
+    const parsed = parseUpiNotification(body.title, body.text);
+    const result = autoMatchAndApprove(db, {
+      amount: Number(body.amount) || parsed.amount,
+      utr: String(body.utr || parsed.utr || ''),
+      rawText: parsed.combined,
+    });
+    db.autoVerifyLogs = db.autoVerifyLogs || [];
+    db.autoVerifyLogs.unshift({
+      id: `av-${Date.now()}`,
+      amount: result.amount || parsed.amount,
+      utr: parsed.utr || body.utr || '',
+      matched: result.matched,
+      summary: result.matched ? `Auto-Approved: ${result.label}` : `Logged (No matching pending order)`,
+      createdAt: new Date().toISOString(),
+    });
+    db.autoVerifyLogs = db.autoVerifyLogs.slice(0, 15);
+    writeDb(db);
+    return sendJson(res, 200, { ok: true, ...result });
+  }
+
   // Public config (Merchant UPI + Pro & Premium+ pricing, never exposes SMTP/API secrets)
   if (req.method === 'GET' && pathname === '/api/config') {
-    const { mail, ...publicSettings } = db.settings || {};
+    const { mail, autoVerify, ...publicSettings } = db.settings || {};
     return sendJson(res, 200, { settings: publicSettings });
   }
 
@@ -630,7 +805,7 @@ async function handleApi(req, res, pathname) {
       .filter((sv) => sv.status === 'approved')
       .reduce((sum, sv) => sum + Number(sv.amount || 0), 0);
 
-    const { mail, ...publicSettings } = db.settings || {};
+    const { mail, autoVerify, ...publicSettings } = db.settings || {};
     const maskedMail = {
       smtpHost: mail?.smtpHost || '',
       smtpPort: mail?.smtpPort || 465,
@@ -641,7 +816,8 @@ async function handleApi(req, res, pathname) {
     };
 
     return sendJson(res, 200, {
-      settings: { ...publicSettings, mail: maskedMail },
+      settings: { ...publicSettings, mail: maskedMail, autoVerify: autoVerify || {} },
+      autoVerifyLogs: db.autoVerifyLogs || [],
       customers,
       payments: db.payments,
       nominations: db.nominations || [],
@@ -768,8 +944,33 @@ async function handleApi(req, res, pathname) {
         : db.settings?.mail || {},
     };
     writeDb(db);
-    const { mail, ...publicSettings } = db.settings;
+    const { mail, autoVerify, ...publicSettings } = db.settings;
     return sendJson(res, 200, { settings: publicSettings });
+  }
+
+  // Admin: Simulate Auto-Verify Notification Test
+  if (req.method === 'POST' && pathname === '/api/admin/test-autoverify') {
+    const user = getAuthUser(req, db);
+    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+    const body = await readBody(req);
+    const parsed = parseUpiNotification(body.title || 'Google Pay for Business', body.text || '');
+    const result = autoMatchAndApprove(db, {
+      amount: Number(body.amount) || parsed.amount,
+      utr: String(body.utr || parsed.utr || ''),
+      rawText: parsed.combined,
+    });
+    db.autoVerifyLogs = db.autoVerifyLogs || [];
+    db.autoVerifyLogs.unshift({
+      id: `av-${Date.now()}`,
+      amount: result.amount || parsed.amount,
+      utr: parsed.utr || body.utr || '',
+      matched: result.matched,
+      summary: result.matched ? `Auto-Approved: ${result.label}` : `Test Received (No pending match)`,
+      createdAt: new Date().toISOString(),
+    });
+    db.autoVerifyLogs = db.autoVerifyLogs.slice(0, 15);
+    writeDb(db);
+    return sendJson(res, 200, { ok: true, ...result });
   }
 
   // Admin: Send Test OTP Email
