@@ -3,9 +3,9 @@ import { ShieldCheck, User, Eye, EyeOff, LogIn, UserPlus } from 'lucide-react';
 import { BroCheckLogo } from './BroCheckLogo';
 import { api } from '../data/api';
 
-export function AuthModal({ onSuccess, onClose, allowClose = true, initialTab = 'customer' }) {
+export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab = 'customer' }) {
   const [roleTab, setRoleTab] = useState(initialTab); // 'customer' | 'admin'
-  const [mode, setMode] = useState('login'); // 'login' | 'register' (customer only)
+  const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -40,137 +40,141 @@ export function AuthModal({ onSuccess, onClose, allowClose = true, initialTab = 
     }
   }
 
-  function fillDemoCustomer() {
-    setRoleTab('customer');
-    setMode('login');
-    setEmail('rohan@brocheck.in');
-    setPassword('Demo1234!');
-    setError('');
-  }
-
-  return (
-    <div className="modal-backdrop" onClick={allowClose ? onClose : undefined}>
-      <div className="modal-sheet auth-sheet" onClick={(e) => e.stopPropagation()}>
+  const cardContent = (
+    <div className={allowClose ? 'modal-sheet auth-sheet' : 'auth-gate-card'} onClick={(e) => e.stopPropagation()}>
+      {allowClose ? (
         <div className="modal-head">
-          <BroCheckLogo size={32} showText={true} />
-          {allowClose && (
-            <button type="button" className="close-x" onClick={onClose}>
-              ✕
-            </button>
-          )}
+          <BroCheckLogo size={34} showText={true} />
+          <button type="button" className="close-x" onClick={onClose}>
+            ✕
+          </button>
         </div>
+      ) : (
+        <div className="auth-gate-hero">
+          <BroCheckLogo size={54} showText={true} />
+          <p className="auth-tagline">
+            Track Smart. Roast Hard. Split Fast.
+          </p>
+          <span className="auth-gate-note">
+            Aage badhne ke liye Login karein ya naya Account banayein
+          </span>
+        </div>
+      )}
 
-        {/* Role Switcher */}
-        <div className="auth-role-tabs">
+      {/* Role Switcher */}
+      <div className="auth-role-tabs">
+        <button
+          type="button"
+          className={`auth-role-btn ${roleTab === 'customer' ? 'active' : ''}`}
+          onClick={() => switchRole('customer')}
+        >
+          <User size={15} /> Customer
+        </button>
+        <button
+          type="button"
+          className={`auth-role-btn ${roleTab === 'admin' ? 'active' : ''}`}
+          onClick={() => switchRole('admin')}
+        >
+          <ShieldCheck size={15} /> Admin
+        </button>
+      </div>
+
+      {roleTab === 'customer' && (
+        <div className="auth-subtoggle">
           <button
             type="button"
-            className={`auth-role-btn ${roleTab === 'customer' ? 'active' : ''}`}
-            onClick={() => switchRole('customer')}
+            className={mode === 'login' ? 'active' : ''}
+            onClick={() => {
+              setMode('login');
+              setError('');
+            }}
           >
-            <User size={15} /> Customer Login
+            Login
           </button>
           <button
             type="button"
-            className={`auth-role-btn ${roleTab === 'admin' ? 'active' : ''}`}
-            onClick={() => switchRole('admin')}
+            className={mode === 'register' ? 'active' : ''}
+            onClick={() => {
+              setMode('register');
+              setError('');
+            }}
           >
-            <ShieldCheck size={15} /> Admin Login
+            Create Account
           </button>
         </div>
+      )}
 
-        {roleTab === 'customer' && (
-          <div className="auth-subtoggle">
-            <button
-              type="button"
-              className={mode === 'login' ? 'active' : ''}
-              onClick={() => {
-                setMode('login');
-                setError('');
-              }}
-            >
-              Sign In
-            </button>
-            <button
-              type="button"
-              className={mode === 'register' ? 'active' : ''}
-              onClick={() => {
-                setMode('register');
-                setError('');
-              }}
-            >
-              New Account
-            </button>
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} className="stack-form">
-          {roleTab === 'customer' && mode === 'register' && (
-            <label>
-              <span>Full Name</span>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g. Priya Verma"
-                required
-              />
-            </label>
-          )}
-
+      <form onSubmit={handleSubmit} className="stack-form">
+        {roleTab === 'customer' && mode === 'register' && (
           <label>
-            <span>{roleTab === 'admin' ? 'Admin Email' : 'Email Address'}</span>
+            <span>Full Name</span>
             <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder={roleTab === 'admin' ? 'Enter admin email' : 'you@example.com'}
+              type="text"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="e.g. Priya Verma"
               required
             />
           </label>
-
-          <label>
-            <span>Password</span>
-            <div className="pass-input-wrap">
-              <input
-                type={showPass ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                required
-              />
-              <button
-                type="button"
-                className="eye-btn"
-                onClick={() => setShowPass((v) => !v)}
-                aria-label="Toggle password"
-              >
-                {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
-            </div>
-          </label>
-
-          {error && <div className="form-error">{error}</div>}
-
-          <button type="submit" className="primary-cta" disabled={loading}>
-            {mode === 'register' && roleTab === 'customer' ? <UserPlus size={16} /> : <LogIn size={16} />}
-            <span>
-              {loading
-                ? 'Checking...'
-                : roleTab === 'admin'
-                  ? 'Login to Admin Panel'
-                  : mode === 'register'
-                    ? 'Create Customer Account'
-                    : 'Login as Customer'}
-            </span>
-          </button>
-        </form>
-
-        {roleTab === 'customer' && (
-          <button type="button" className="demo-fill-btn" onClick={fillDemoCustomer}>
-            Quick Fill Demo Customer (rohan@brocheck.in)
-          </button>
         )}
-      </div>
+
+        <label>
+          <span>{roleTab === 'admin' ? 'Admin Email' : 'Email Address'}</span>
+          <input
+            type="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder={roleTab === 'admin' ? 'Enter admin email' : 'you@example.com'}
+            required
+          />
+        </label>
+
+        <label>
+          <span>Password</span>
+          <div className="pass-input-wrap">
+            <input
+              type={showPass ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === 'register' ? 'Min 6 characters' : '••••••••'}
+              required
+            />
+            <button
+              type="button"
+              className="eye-btn"
+              onClick={() => setShowPass((v) => !v)}
+              aria-label="Toggle password"
+            >
+              {showPass ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
+        </label>
+
+        {error && <div className="form-error">{error}</div>}
+
+        <button type="submit" className="primary-cta" disabled={loading}>
+          {mode === 'register' && roleTab === 'customer' ? <UserPlus size={16} /> : <LogIn size={16} />}
+          <span>
+            {loading
+              ? 'Please wait...'
+              : roleTab === 'admin'
+                ? 'Login as Admin'
+                : mode === 'register'
+                  ? 'Create Account & Start 🚀'
+                  : 'Login to BroCheck'}
+          </span>
+        </button>
+      </form>
     </div>
   );
+
+  if (allowClose) {
+    return (
+      <div className="modal-backdrop" onClick={onClose}>
+        {cardContent}
+      </div>
+    );
+  }
+
+  return <div className="auth-gate-screen">{cardContent}</div>;
 }

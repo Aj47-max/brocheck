@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, LogIn, LogOut } from 'lucide-react';
+import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, LogOut } from 'lucide-react';
 import { BroCheckLogo } from './components/BroCheckLogo';
 import { HomeTab } from './components/HomeTab';
 import { SplitTab } from './components/SplitTab';
@@ -29,10 +29,10 @@ const BASE_TABS = [
 
 export default function App() {
   const [authUser, setAuthUser] = useState(null);
-  const [state, setState] = useState(() => loadStateForUser(null));
+  const [authChecking, setAuthChecking] = useState(() => Boolean(getStoredToken()));
+  const [state, setState] = useState(() => createFreshStudentState());
   const [activeTab, setActiveTab] = useState('home');
   const [showSettings, setShowSettings] = useState(false);
-  const [showAuth, setShowAuth] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
   const [toast, setToast] = useState('');
 
@@ -43,9 +43,11 @@ export default function App() {
     proPriceQuarterly: 79,
   });
 
-  // Save state isolated per logged-in user (or guest)
+  // Persist user data only when authenticated
   useEffect(() => {
-    saveStateForUser(authUser, state);
+    if (authUser) {
+      saveStateForUser(authUser, state);
+    }
   }, [authUser, state]);
 
   const showToast = useCallback((msg) => {
@@ -74,50 +76,82 @@ export default function App() {
           setAuthUser(res.user);
           setState(loadStateForUser(res.user));
           if (res.settings) setSettings(res.settings);
+          if (res.user?.role === 'admin') {
+            setActiveTab('admin');
+          }
         })
         .catch(() => {
           setStoredToken('');
+        })
+        .finally(() => {
+          setAuthChecking(false);
         });
     }
   }, []);
-
-  const effectiveProfile = {
-    ...state.profile,
-    name: authUser?.name || state.profile.name,
-    isPro: Boolean(authUser?.isPro),
-  };
-
-  const tabs =
-    authUser?.role === 'admin'
-      ? [...BASE_TABS, { id: 'admin', label: 'Admin', Icon: ShieldCheck }]
-      : BASE_TABS;
-
-  const latestRoast =
-    state.expenses[0]?.roast ||
-    'Fresh start! Pehla kharcha log karo ya Daily Check-In claim karke streak shuru karo 🔥';
 
   function handleAuthSuccess(data) {
     setStoredToken(data.token);
     setAuthUser(data.user);
     setState(loadStateForUser(data.user));
     if (data.settings) setSettings(data.settings);
-    setShowAuth(false);
     if (data.user.role === 'admin') {
       setActiveTab('admin');
       showToast(`Welcome Admin ${data.user.name} 👑`);
     } else {
       setActiveTab('home');
-      showToast(`Welcome ${data.user.name}! Fresh account ready 🚀`);
+      showToast(`Welcome ${data.user.name}! 🚀`);
     }
   }
 
   function handleLogout() {
     setStoredToken('');
     setAuthUser(null);
-    setState(loadStateForUser(null));
-    if (activeTab === 'admin') setActiveTab('home');
+    setState(createFreshStudentState());
+    setActiveTab('home');
+    setShowSettings(false);
+    setShowCheckout(false);
     showToast('Logged out successfully');
   }
+
+  // Mandatory Auth Gate: block app access until user logs in or creates an account
+  if (authChecking) {
+    return (
+      <div className="app-shell">
+        <div className="ambient-glow glow-1" />
+        <div className="ambient-glow glow-2" />
+        <div className="splash-screen">
+          <BroCheckLogo size={64} showText={true} />
+          <p className="muted-sub">Loading your BroCheck account...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser) {
+    return (
+      <div className="app-shell">
+        <div className="ambient-glow glow-1" />
+        <div className="ambient-glow glow-2" />
+        <AuthModal onSuccess={handleAuthSuccess} allowClose={false} />
+        {toast && <div className="toast-pill">{toast}</div>}
+      </div>
+    );
+  }
+
+  const effectiveProfile = {
+    ...state.profile,
+    name: authUser.name || state.profile.name,
+    isPro: Boolean(authUser.isPro),
+  };
+
+  const tabs =
+    authUser.role === 'admin'
+      ? [...BASE_TABS, { id: 'admin', label: 'Admin', Icon: ShieldCheck }]
+      : BASE_TABS;
+
+  const latestRoast =
+    state.expenses[0]?.roast ||
+    'Fresh start! Pehla kharcha log karo ya Daily Check-In claim karke streak shuru karo 🔥';
 
   function handleAddExpense({ title, amount, category }) {
     const totalSpent = state.expenses.reduce((s, e) => s + Number(e.amount || 0), 0) + Number(amount);
@@ -279,7 +313,7 @@ export default function App() {
   }
 
   function handleResetFresh() {
-    setState(createFreshStudentState(authUser?.name || 'Student'));
+    setState(createFreshStudentState(authUser.name || 'Student'));
     setShowSettings(false);
     showToast('Account cleared to fresh 0% start! ✨');
   }
@@ -289,7 +323,7 @@ export default function App() {
       ...DEMO_STATE,
       profile: {
         ...DEMO_STATE.profile,
-        name: authUser?.name || DEMO_STATE.profile.name,
+        name: authUser.name || DEMO_STATE.profile.name,
       },
     });
     setShowSettings(false);
@@ -305,27 +339,16 @@ export default function App() {
       <header className="top-bar">
         <BroCheckLogo size={38} showText={true} isPro={effectiveProfile.isPro} />
         <div className="top-actions">
-          {authUser ? (
-            <button
-              type="button"
-              className="auth-pill-btn signed-in"
-              onClick={handleLogout}
-              title={`Logged in as ${authUser.email} (Tap to logout)`}
-            >
-              {authUser.role === 'admin' ? <ShieldCheck size={14} /> : <Crown size={14} />}
-              <span>{authUser.role === 'admin' ? 'Admin' : authUser.name.split(' ')[0]}</span>
-              <LogOut size={13} />
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="auth-pill-btn"
-              onClick={() => setShowAuth(true)}
-            >
-              <LogIn size={14} />
-              <span>Login</span>
-            </button>
-          )}
+          <button
+            type="button"
+            className="auth-pill-btn signed-in"
+            onClick={handleLogout}
+            title={`Logged in as ${authUser.email} (Tap to logout)`}
+          >
+            {authUser.role === 'admin' ? <ShieldCheck size={14} /> : <Crown size={14} />}
+            <span>{authUser.role === 'admin' ? 'Admin' : authUser.name.split(' ')[0]}</span>
+            <LogOut size={13} />
+          </button>
           <button
             type="button"
             className="icon-circle-btn"
@@ -339,18 +362,6 @@ export default function App() {
 
       {/* Main Content */}
       <main className="main-scroll">
-        {!authUser && (
-          <div className="auth-banner">
-            <div>
-              <strong>Customer / Admin Login</strong>
-              <span>Apna fresh student account ya Admin panel ke liye sign in karein</span>
-            </div>
-            <button type="button" className="text-btn" onClick={() => setShowAuth(true)}>
-              Sign In
-            </button>
-          </div>
-        )}
-
         {activeTab === 'home' && (
           <HomeTab
             profile={effectiveProfile}
@@ -393,7 +404,7 @@ export default function App() {
             showToast={showToast}
           />
         )}
-        {activeTab === 'admin' && authUser?.role === 'admin' && (
+        {activeTab === 'admin' && authUser.role === 'admin' && (
           <AdminTab
             onSettingsUpdated={(next) => setSettings(next)}
             showToast={showToast}
@@ -436,22 +447,12 @@ export default function App() {
         />
       )}
 
-      {showAuth && (
-        <AuthModal
-          onSuccess={handleAuthSuccess}
-          onClose={() => setShowAuth(false)}
-        />
-      )}
-
       {showCheckout && (
         <ProCheckoutModal
           user={authUser}
           settings={settings}
           onClose={() => setShowCheckout(false)}
-          onRequireAuth={() => {
-            setShowCheckout(false);
-            setShowAuth(true);
-          }}
+          onRequireAuth={() => setShowCheckout(false)}
           onPaymentSubmitted={() => {}}
           showToast={showToast}
         />
