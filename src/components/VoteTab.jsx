@@ -16,6 +16,8 @@ import {
   QrCode,
   Clock,
   Flame,
+  Download,
+  Trophy,
 } from 'lucide-react';
 import { api } from '../data/api';
 import { buildUpiLink, formatINR } from '../data/storage';
@@ -104,6 +106,106 @@ function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, label = 'Hol
 
 const CAND_EMOJIS = ['🚀', '🎤', '🏆', '🔥', '🎓', '⚡'];
 
+function formatClosingCountdown(closesAt, nowMs) {
+  if (!closesAt) return 'Closes at 7:00 PM';
+  const target = new Date(closesAt);
+  const diff = target.getTime() - nowMs;
+  if (diff <= 0) return 'Closed at 7:00 PM 🔒';
+  const hrs = Math.floor(diff / 3600000);
+  const mins = Math.floor((diff % 3600000) / 60000);
+  const today = new Date(nowMs);
+  const isToday =
+    target.getFullYear() === today.getFullYear() &&
+    target.getMonth() === today.getMonth() &&
+    target.getDate() === today.getDate();
+  return `${isToday ? 'Today' : 'Tomorrow'} 7:00 PM • ${hrs}h ${mins}m left`;
+}
+
+function downloadWinnerStoryCard(election, showToast) {
+  const winner = election.winner;
+  if (!winner) return;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 900;
+  canvas.height = 1200;
+  const ctx = canvas.getContext('2d');
+
+  // Obsidian + Royal Gold/Lime Gradient
+  const grad = ctx.createLinearGradient(0, 0, 900, 1200);
+  grad.addColorStop(0, '#181E30');
+  grad.addColorStop(0.5, '#090C14');
+  grad.addColorStop(1, '#26183E');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 900, 1200);
+
+  // Ambient glows
+  ctx.fillStyle = 'rgba(251, 191, 36, 0.16)';
+  ctx.beginPath();
+  ctx.arc(450, 390, 290, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(200, 255, 61, 0.14)';
+  ctx.beginPath();
+  ctx.arc(170, 1020, 220, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Header Badge
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillText('🏆 BROCHECK OFFICIAL WINNER', 72, 110);
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.fillText(`${election.orgName} • ${election.position}`, 72, 165);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 46px sans-serif';
+  ctx.fillText(election.title.slice(0, 34), 72, 225);
+
+  // Winner Spotlight Card
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.fillRect(72, 285, 756, 520);
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(72, 285, 756, 520);
+
+  ctx.font = '120px sans-serif';
+  ctx.fillText(winner.emoji || '👑', 385, 435);
+
+  ctx.fillStyle = '#C8FF3D';
+  ctx.font = 'bold 62px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(winner.name, 450, 545);
+
+  ctx.fillStyle = '#DDD6FE';
+  ctx.font = 'bold 32px sans-serif';
+  ctx.fillText(winner.badge || 'Campus Winner', 450, 605);
+
+  ctx.fillStyle = '#FDE68A';
+  ctx.font = 'bold 44px sans-serif';
+  ctx.fillText(`${winner.votes} Votes (${winner.pct}%)`, 450, 700);
+  ctx.textAlign = 'left';
+
+  // Footer
+  ctx.fillStyle = '#CBD5E1';
+  ctx.font = '28px sans-serif';
+  ctx.fillText(`Total Votes Polled: ${winner.totalVotes} • 1 Device = 1 Vote`, 72, 910);
+
+  ctx.fillStyle = '#C8FF3D';
+  ctx.font = 'bold 30px sans-serif';
+  ctx.fillText('Share your win on Instagram & WhatsApp Status! 🔥', 72, 1020);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.font = '24px sans-serif';
+  ctx.fillText(`Verified by BroCheck • Code: ${election.joinCode}`, 72, 1130);
+
+  const link = document.createElement('a');
+  link.download = `brocheck-winner-${winner.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+  showToast('🏆 Winner Story Card downloaded! Share on Status 🚀');
+}
+
 export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [elections, setElections] = useState([]);
   const [myNominations, setMyNominations] = useState([]);
@@ -115,6 +217,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [showCreate, setShowCreate] = useState(false);
   const [showNominate, setShowNominate] = useState(false);
   const [superVoteTarget, setSuperVoteTarget] = useState(null);
+  const [nowMs, setNowMs] = useState(Date.now());
 
   // Candidate Nomination Form (₹499)
   const [nomName, setNomName] = useState(user?.name || '');
@@ -171,6 +274,11 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   useEffect(() => {
     loadElections();
   }, [loadElections]);
+
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
 
   const sectionElections = elections.filter((e) => (e.kind || 'official') === section);
   const activeElection =
@@ -376,8 +484,8 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
           {isFunSection ? <Flame size={14} /> : <ShieldCheck size={14} />}
           <span>
             {isFunSection
-              ? `1 Free Cheer Vote + ${formatINR(superVoteFee)} Super-Vote (+5 Power Points) to crown the King!`
-              : `1 Mobile + 1 Login = Strictly 1 Vote • Voters Free • Candidate Entry ${formatINR(candidateFee)}`}
+              ? `1-Day Poll (Closes 7 PM) • Free Vote + ${formatINR(superVoteFee)} Super-Vote`
+              : `1-Day Poll (Closes 7 PM) • 1 Mobile = 1 Vote • Candidate ${formatINR(candidateFee)}`}
           </span>
         </div>
 
@@ -434,6 +542,51 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                 {activeElection.isOpen ? 'LIVE' : 'CLOSED'}
               </span>
             </div>
+
+            <div className="countdown-pill">
+              <Clock size={13} />
+              <span>{formatClosingCountdown(activeElection.closesAt, nowMs)}</span>
+            </div>
+
+            {activeElection.winner && (
+              <div className="winner-spotlight-card">
+                <div className="winner-top">
+                  <span className="winner-trophy">
+                    <Trophy size={16} /> OFFICIAL WINNER DECLARED
+                  </span>
+                </div>
+                <div className="winner-main">
+                  <span className="winner-emoji">{activeElection.winner.emoji}</span>
+                  <div>
+                    <strong>{activeElection.winner.name}</strong>
+                    <div className="muted-sub">
+                      {activeElection.winner.badge} • {activeElection.winner.votes} votes ({activeElection.winner.pct}%)
+                    </div>
+                  </div>
+                </div>
+                <div className="winner-actions">
+                  <button
+                    type="button"
+                    className="primary-cta compact"
+                    style={{ flex: 1 }}
+                    onClick={() => downloadWinnerStoryCard(activeElection, showToast)}
+                  >
+                    <Download size={14} /> Winner Story Card (PNG)
+                  </button>
+                  <button
+                    type="button"
+                    className="mini-action wa"
+                    onClick={() => {
+                      const w = activeElection.winner;
+                      const txt = `🏆 *OFFICIAL WINNER: ${w.name}* (${w.emoji})\n${activeElection.title} — ${activeElection.orgName}\nWon with *${w.votes} votes (${w.pct}%)* on BroCheck! 🎉`;
+                      window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank', 'noreferrer');
+                    }}
+                  >
+                    <Share2 size={13} /> Share
+                  </button>
+                </div>
+              </div>
+            )}
 
             <div className="election-share-row">
               <div className="join-code-badge">

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, LogOut, Vote } from 'lucide-react';
+import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, User, Vote } from 'lucide-react';
 import { BroCheckLogo } from './components/BroCheckLogo';
 import { HomeTab } from './components/HomeTab';
 import { SplitTab } from './components/SplitTab';
@@ -360,10 +360,16 @@ export default function App() {
           <button
             type="button"
             className="auth-pill-btn signed-in"
-            onClick={handleLogout}
-            title={`Logged in as ${authUser.email} (Tap to logout)`}
+            onClick={() => setShowSettings(true)}
+            title={`Open Profile (${authUser.email})`}
           >
-            {authUser.role === 'admin' ? <ShieldCheck size={14} /> : <Crown size={14} />}
+            {authUser.role === 'admin' ? (
+              <ShieldCheck size={14} />
+            ) : effectiveProfile.isProPlus ? (
+              <Crown size={14} />
+            ) : (
+              <User size={14} />
+            )}
             <span>
               {authUser.role === 'admin'
                 ? 'Admin'
@@ -371,7 +377,6 @@ export default function App() {
                   ? `${authUser.name.split(' ')[0]} • Pro+`
                   : authUser.name.split(' ')[0]}
             </span>
-            <LogOut size={13} />
           </button>
           <button
             type="button"
@@ -471,11 +476,16 @@ export default function App() {
 
       {showSettings && (
         <SettingsModal
+          authUser={authUser}
           profile={effectiveProfile}
+          expensesCount={state.expenses.length}
           onSave={handleSaveSettings}
+          onUpdateAuthUser={(updated) => setAuthUser(updated)}
           onResetFresh={handleResetFresh}
           onLoadDemo={handleLoadDemo}
+          onLogout={handleLogout}
           onClose={() => setShowSettings(false)}
+          showToast={showToast}
         />
       )}
 

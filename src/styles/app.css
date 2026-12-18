@@ -2132,6 +2132,184 @@ select {
   cursor: pointer;
 }
 
+/* Forgot Password, Profile, Alerts & Winner Card */
+.forgot-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -4px;
+}
+
+.forgot-link-btn,
+.forgot-back-btn {
+  background: transparent;
+  border: none;
+  color: var(--lime);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 0;
+}
+
+.forgot-back-btn {
+  margin-bottom: 12px;
+  color: var(--muted);
+}
+
+.otp-hint-box,
+.form-info {
+  font-size: 0.78rem;
+  color: #86efac;
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.35);
+  border-radius: 10px;
+  padding: 9px 11px;
+  margin-bottom: 10px;
+}
+
+.profile-header-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 12px;
+  margin-bottom: 14px;
+}
+
+.profile-big-avatar {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--lime), var(--violet));
+  color: #07090e;
+  font-weight: 800;
+  font-size: 1.25rem;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.profile-name-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.profile-stats-mini {
+  display: flex;
+  gap: 12px;
+  margin-top: 5px;
+  font-size: 0.72rem;
+  color: var(--lime);
+  font-weight: 700;
+}
+
+.profile-stats-mini span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.notif-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.notif-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 11px 12px;
+  cursor: pointer;
+}
+
+.notif-row strong {
+  font-size: 0.84rem;
+}
+
+.toggle-pill {
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.toggle-pill.on {
+  background: rgba(200, 255, 61, 0.2);
+  color: var(--lime);
+  border: 1px solid rgba(200, 255, 61, 0.4);
+}
+
+.countdown-pill {
+  margin-top: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(251, 191, 36, 0.12);
+  border: 1px solid rgba(251, 191, 36, 0.3);
+  padding: 5px 10px;
+  border-radius: 999px;
+}
+
+.winner-spotlight-card {
+  margin-top: 12px;
+  background: linear-gradient(155deg, rgba(251, 191, 36, 0.16), rgba(139, 92, 246, 0.16));
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  border-radius: 16px;
+  padding: 13px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.winner-trophy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  color: #fde68a;
+  letter-spacing: 0.04em;
+}
+
+.winner-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.winner-emoji {
+  font-size: 2rem;
+}
+
+.winner-main strong {
+  font-size: 1.08rem;
+  color: var(--lime);
+}
+
+.winner-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
 .approve-btn {
   border: 1px solid rgba(34, 197, 94, 0.4);
   background: rgba(34, 197, 94, 0.16);

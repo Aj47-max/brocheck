@@ -44,6 +44,49 @@ async function sha256Hex(text) {
   return text;
 }
 
+function getNextSevenPmIso(fromDate = new Date()) {
+  const target = new Date(fromDate);
+  target.setHours(19, 0, 0, 0);
+  if (target.getTime() <= fromDate.getTime() + 5 * 60 * 1000) {
+    target.setDate(target.getDate() + 1);
+  }
+  return target.toISOString();
+}
+
+function computeLocalWinner(election) {
+  const candidates = election.candidates || [];
+  if (!candidates.length) return null;
+  const sorted = [...candidates].sort((a, b) => Number(b.votes || 0) - Number(a.votes || 0));
+  const top = sorted[0];
+  const totalVotes = candidates.reduce((s, c) => s + Number(c.votes || 0), 0);
+  return {
+    candidateId: top.id,
+    name: top.name,
+    badge: top.badge,
+    emoji: top.emoji || '🏆',
+    votes: Number(top.votes || 0),
+    totalVotes,
+    pct: totalVotes > 0 ? Math.round((Number(top.votes || 0) / totalVotes) * 100) : 0,
+    declaredAt: election.winner?.declaredAt || new Date().toISOString(),
+  };
+}
+
+function syncLocalElectionSchedule(election) {
+  if (!election.closesAt) {
+    election.closesAt = getNextSevenPmIso(new Date(election.createdAt || Date.now()));
+  }
+  if (election.isOpen && Date.now() >= new Date(election.closesAt).getTime()) {
+    election.isOpen = false;
+  }
+  if (!election.isOpen && !election.winner) {
+    election.winner = computeLocalWinner(election);
+  }
+  if (election.isOpen && election.winner) {
+    delete election.winner;
+  }
+  return election;
+}
+
 function createDefaultLocalElection() {
   return {
     id: 'elec-campus-demo',
@@ -55,6 +98,7 @@ function createDefaultLocalElection() {
     createdById: 'usr-admin-1',
     createdByName: 'Arjun Gojiya',
     isOpen: true,
+    closesAt: getNextSevenPmIso(),
     createdAt: new Date().toISOString(),
     votedUserIds: [],
     votedDeviceIds: [],
@@ -99,6 +143,7 @@ function createDefaultFunContest() {
     createdById: 'usr-admin-1',
     createdByName: 'Arjun Gojiya',
     isOpen: true,
+    closesAt: getNextSevenPmIso(),
     createdAt: new Date().toISOString(),
     votedUserIds: [],
     votedDeviceIds: [],
@@ -205,6 +250,15 @@ function sanitize(u) {
   const tier = safe.tier || (safe.isProPlus ? 'pro_plus' : safe.isPro ? 'pro' : 'free');
   return {
     ...safe,
+    college: safe.college || '',
+    course: safe.course || '',
+    notifications: {
+      dailyStreak: true,
+      electionResult: true,
+      splitReminder: true,
+      roastAlerts: true,
+      ...(safe.notifications || {}),
+    },
     tier,
     isPro: Boolean(safe.isPro || tier === 'pro' || tier === 'pro_plus' || safe.role === 'admin'),
     isProPlus: Boolean(safe.isProPlus || tier === 'pro_plus' || safe.role === 'admin'),
@@ -212,6 +266,7 @@ function sanitize(u) {
 }
 
 function sanitizeElection(election, userId, deviceId) {
+  syncLocalElectionSchedule(election);
   const userReceipt = userId ? election.receiptsByUser?.[userId] : null;
   const votedByUser = Boolean(userId && election.votedUserIds?.includes(userId));
   const votedByDevice = Boolean(deviceId && election.votedDeviceIds?.includes(deviceId));
@@ -226,6 +281,8 @@ function sanitizeElection(election, userId, deviceId) {
     createdById: election.createdById,
     createdByName: election.createdByName,
     isOpen: election.isOpen,
+    closesAt: election.closesAt,
+    winner: election.winner || null,
     createdAt: election.createdAt,
     candidates: election.candidates,
     totalVotes,
@@ -296,6 +353,63 @@ async function localRequest(path, options = {}) {
     const user = getLocalSessionUser(db);
     if (!user) throw new Error('Unauthorized');
     return { user: sanitize(user), settings: db.settings };
+  }
+
+  if (path === '/api/auth/forgot-password') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    if (!user) throw new Error('Is email se koi account nahi mila!');
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    db.resetTokens = db.resetTokens || {};
+    db.resetTokens[email] = { otp, expiresAt: Date.now() + 10 * 60 * 1000 };
+    saveLocalDb(db);
+    return { message: '6-digit reset code generated!', demoOtp: otp };
+  }
+
+  if (path === '/api/auth/reset-password') {
+    const email = String(body.email || '').trim().toLowerCase();
+    const otp = String(body.otp || '').trim();
+    const newPassword = String(body.newPassword || '');
+    const record = db.resetTokens?.[email];
+    if (!record || record.otp !== otp || Date.now() > record.expiresAt) {
+      throw new Error('Reset code galat ya expire ho chuka hai.');
+    }
+    if (newPassword.length < 6) throw new Error('Naya password kam se kam 6 characters ka rakhein.');
+    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    if (!user) throw new Error('Account not found');
+    user.passHash = await sha256Hex(newPassword);
+    delete user.demoPlainHint;
+    delete db.resetTokens[email];
+    saveLocalDb(db);
+    return { message: 'Password reset ho gaya! Ab login karein.' };
+  }
+
+  if (path === '/api/auth/change-password') {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Unauthorized');
+    const curHash = await sha256Hex(String(body.currentPassword || ''));
+    const demoOk = user.demoPlainHint && body.currentPassword === user.demoPlainHint;
+    if (user.passHash !== curHash && !demoOk) throw new Error('Purana (current) password galat hai!');
+    if (String(body.newPassword || '').length < 6) {
+      throw new Error('Naya password kam se kam 6 characters ka rakhein.');
+    }
+    user.passHash = await sha256Hex(String(body.newPassword));
+    delete user.demoPlainHint;
+    saveLocalDb(db);
+    return { message: 'New password updated successfully ✅' };
+  }
+
+  if (path === '/api/auth/profile') {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Unauthorized');
+    if (typeof body.name === 'string' && body.name.trim()) user.name = body.name.trim();
+    if (typeof body.college === 'string') user.college = body.college.trim();
+    if (typeof body.course === 'string') user.course = body.course.trim();
+    if (body.notifications && typeof body.notifications === 'object') {
+      user.notifications = { ...(user.notifications || {}), ...body.notifications };
+    }
+    saveLocalDb(db);
+    return { user: sanitize(user) };
   }
 
   if (path === '/api/payments/submit') {
@@ -460,6 +574,7 @@ async function localRequest(path, options = {}) {
       createdById: user.id,
       createdByName: user.name,
       isOpen: true,
+      closesAt: getNextSevenPmIso(),
       createdAt: new Date().toISOString(),
       votedUserIds: [],
       votedDeviceIds: [],
@@ -510,6 +625,12 @@ async function localRequest(path, options = {}) {
       throw new Error('Sirf Admin ya Creator ise change kar sakta hai.');
     }
     elec.isOpen = !elec.isOpen;
+    if (!elec.isOpen) {
+      elec.winner = computeLocalWinner(elec);
+    } else {
+      delete elec.winner;
+      elec.closesAt = getNextSevenPmIso();
+    }
     saveLocalDb(db);
     return { election: sanitizeElection(elec, user.id, deviceId) };
   }
@@ -674,6 +795,14 @@ export const api = {
   login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
   register: (payload) => request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   me: () => request('/api/auth/me'),
+  forgotPassword: (email) =>
+    request('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email }) }),
+  resetPassword: (payload) =>
+    request('/api/auth/reset-password', { method: 'POST', body: JSON.stringify(payload) }),
+  changePassword: (payload) =>
+    request('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) }),
+  updateProfile: (payload) =>
+    request('/api/auth/profile', { method: 'POST', body: JSON.stringify(payload) }),
   submitPayment: (payload) =>
     request('/api/payments/submit', { method: 'POST', body: JSON.stringify(payload) }),
   myPayments: () => request('/api/payments/my'),

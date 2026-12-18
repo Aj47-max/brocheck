@@ -12,6 +12,8 @@ import {
   verifyToken,
   sanitizeUser,
   sanitizeElectionForUser,
+  getNextSevenPmIso,
+  computeWinner,
 } from './server/store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -138,6 +140,95 @@ async function handleApi(req, res, pathname) {
     const user = getAuthUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
     return sendJson(res, 200, { user: sanitizeUser(user), settings: db.settings });
+  }
+
+  // Forgot Password: Request 6-digit Reset Code
+  if (req.method === 'POST' && pathname === '/api/auth/forgot-password') {
+    const body = await readBody(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    if (!user) {
+      return sendJson(res, 404, { error: 'Is email se koi account nahi mila!' });
+    }
+    const otp = String(crypto.randomInt(100000, 999999));
+    db.resetTokens = db.resetTokens || {};
+    db.resetTokens[email] = {
+      otp,
+      expiresAt: Date.now() + 10 * 60 * 1000,
+    };
+    writeDb(db);
+    return sendJson(res, 200, {
+      message: '6-digit reset code generated!',
+      demoOtp: otp,
+    });
+  }
+
+  // Forgot Password: Verify OTP & Set New Password
+  if (req.method === 'POST' && pathname === '/api/auth/reset-password') {
+    const body = await readBody(req);
+    const email = String(body.email || '').trim().toLowerCase();
+    const otp = String(body.otp || '').trim();
+    const newPassword = String(body.newPassword || '');
+    const record = db.resetTokens?.[email];
+
+    if (!record || record.otp !== otp || Date.now() > record.expiresAt) {
+      return sendJson(res, 400, { error: 'Reset code galat ya expire ho chuka hai.' });
+    }
+    if (newPassword.length < 6) {
+      return sendJson(res, 400, { error: 'Naya password kam se kam 6 characters ka rakhein.' });
+    }
+    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    if (!user) return sendJson(res, 404, { error: 'Account not found' });
+
+    user.passwordHash = hashPassword(newPassword);
+    delete db.resetTokens[email];
+    writeDb(db);
+    return sendJson(res, 200, { message: 'Password reset ho gaya! Ab login karein.' });
+  }
+
+  // Logged-in Change Password
+  if (req.method === 'POST' && pathname === '/api/auth/change-password') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
+
+    const body = await readBody(req);
+    const currentPassword = String(body.currentPassword || '');
+    const newPassword = String(body.newPassword || '');
+
+    if (!verifyPassword(currentPassword, user.passwordHash)) {
+      return sendJson(res, 401, { error: 'Purana (current) password galat hai!' });
+    }
+    if (newPassword.length < 6) {
+      return sendJson(res, 400, { error: 'Naya password kam se kam 6 characters ka rakhein.' });
+    }
+    user.passwordHash = hashPassword(newPassword);
+    writeDb(db);
+    return sendJson(res, 200, { message: 'New password updated successfully ✅' });
+  }
+
+  // Update Student / User Profile & Notification Preferences
+  if (req.method === 'POST' && pathname === '/api/auth/profile') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
+
+    const body = await readBody(req);
+    if (typeof body.name === 'string' && body.name.trim()) {
+      user.name = body.name.trim();
+    }
+    if (typeof body.college === 'string') {
+      user.college = body.college.trim();
+    }
+    if (typeof body.course === 'string') {
+      user.course = body.course.trim();
+    }
+    if (body.notifications && typeof body.notifications === 'object') {
+      user.notifications = {
+        ...(user.notifications || {}),
+        ...body.notifications,
+      };
+    }
+    writeDb(db);
+    return sendJson(res, 200, { user: sanitizeUser(user) });
   }
 
   // Customer submits UPI subscription payment UTR (Pro or Premium+)
@@ -356,6 +447,7 @@ async function handleApi(req, res, pathname) {
       createdById: user.id,
       createdByName: user.name,
       isOpen: true,
+      closesAt: getNextSevenPmIso(),
       createdAt: new Date().toISOString(),
       votedUserIds: [],
       votedDeviceIds: [],
@@ -432,6 +524,12 @@ async function handleApi(req, res, pathname) {
       return sendJson(res, 403, { error: 'Sirf Admin ya Election Creator ise change kar sakta hai.' });
     }
     election.isOpen = !election.isOpen;
+    if (!election.isOpen) {
+      election.winner = computeWinner(election);
+    } else {
+      delete election.winner;
+      election.closesAt = getNextSevenPmIso();
+    }
     writeDb(db);
     const deviceId = getDeviceId(req);
     return sendJson(res, 200, { election: sanitizeElectionForUser(election, user.id, deviceId) });

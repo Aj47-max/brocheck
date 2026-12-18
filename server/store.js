@@ -64,6 +64,50 @@ export function verifyToken(token) {
   }
 }
 
+export function getNextSevenPmIso(fromDate = new Date()) {
+  const target = new Date(fromDate);
+  target.setHours(19, 0, 0, 0); // 7:00 PM local time
+  if (target.getTime() <= fromDate.getTime() + 5 * 60 * 1000) {
+    target.setDate(target.getDate() + 1);
+  }
+  return target.toISOString();
+}
+
+export function computeWinner(election) {
+  const candidates = election.candidates || [];
+  if (candidates.length === 0) return null;
+  const sorted = [...candidates].sort((a, b) => Number(b.votes || 0) - Number(a.votes || 0));
+  const top = sorted[0];
+  const totalVotes = candidates.reduce((s, c) => s + Number(c.votes || 0), 0);
+  const pct = totalVotes > 0 ? Math.round((Number(top.votes || 0) / totalVotes) * 100) : 0;
+  return {
+    candidateId: top.id,
+    name: top.name,
+    badge: top.badge,
+    emoji: top.emoji || '🏆',
+    votes: Number(top.votes || 0),
+    totalVotes,
+    pct,
+    declaredAt: election.winner?.declaredAt || new Date().toISOString(),
+  };
+}
+
+export function syncElectionSchedule(election) {
+  if (!election.closesAt) {
+    election.closesAt = getNextSevenPmIso(new Date(election.createdAt || Date.now()));
+  }
+  if (election.isOpen && Date.now() >= new Date(election.closesAt).getTime()) {
+    election.isOpen = false;
+  }
+  if (!election.isOpen && !election.winner) {
+    election.winner = computeWinner(election);
+  }
+  if (election.isOpen && election.winner) {
+    delete election.winner;
+  }
+  return election;
+}
+
 function createSampleElection() {
   return {
     id: 'elec-campus-demo',
@@ -75,6 +119,7 @@ function createSampleElection() {
     createdById: 'usr-admin-1',
     createdByName: 'Arjun Gojiya',
     isOpen: true,
+    closesAt: getNextSevenPmIso(),
     createdAt: new Date().toISOString(),
     votedUserIds: [],
     votedDeviceIds: [],
@@ -119,6 +164,7 @@ function createSampleFunContest() {
     createdById: 'usr-admin-1',
     createdByName: 'Arjun Gojiya',
     isOpen: true,
+    closesAt: getNextSevenPmIso(),
     createdAt: new Date().toISOString(),
     votedUserIds: [],
     votedDeviceIds: [],
@@ -192,6 +238,7 @@ function createInitialDb() {
     payments: [],
     nominations: [],
     superVotes: [],
+    resetTokens: {},
     elections: [createSampleElection(), createSampleFunContest()],
   };
 }
@@ -222,12 +269,24 @@ export function readDb() {
     db.superVotes = [];
     dirty = true;
   }
+  if (!db.resetTokens) {
+    db.resetTokens = {};
+    dirty = true;
+  }
   if (!Array.isArray(db.elections) || db.elections.length === 0) {
     db.elections = [createSampleElection(), createSampleFunContest()];
     dirty = true;
-  } else if (!db.elections.some((e) => e.kind === 'fun')) {
-    db.elections.push(createSampleFunContest());
-    dirty = true;
+  } else {
+    if (!db.elections.some((e) => e.kind === 'fun')) {
+      db.elections.push(createSampleFunContest());
+      dirty = true;
+    }
+    db.elections.forEach((e) => {
+      const prevOpen = e.isOpen;
+      const hadCloses = Boolean(e.closesAt);
+      syncElectionSchedule(e);
+      if (e.isOpen !== prevOpen || !hadCloses) dirty = true;
+    });
   }
 
   const hasAdmin = db.users?.some((u) => u.email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
@@ -260,6 +319,15 @@ export function sanitizeUser(user) {
   const tier = safe.tier || (safe.isProPlus ? 'pro_plus' : safe.isPro ? 'pro' : 'free');
   return {
     ...safe,
+    college: safe.college || '',
+    course: safe.course || '',
+    notifications: {
+      dailyStreak: true,
+      electionResult: true,
+      splitReminder: true,
+      roastAlerts: true,
+      ...(safe.notifications || {}),
+    },
     tier,
     isPro: Boolean(safe.isPro || tier === 'pro' || tier === 'pro_plus' || safe.role === 'admin'),
     isProPlus: Boolean(safe.isProPlus || tier === 'pro_plus' || safe.role === 'admin'),
@@ -267,6 +335,7 @@ export function sanitizeUser(user) {
 }
 
 export function sanitizeElectionForUser(election, userId, deviceId) {
+  syncElectionSchedule(election);
   const userReceipt = userId ? election.receiptsByUser?.[userId] : null;
   const votedByUser = Boolean(userId && election.votedUserIds?.includes(userId));
   const votedByDevice = Boolean(deviceId && election.votedDeviceIds?.includes(deviceId));
@@ -282,6 +351,8 @@ export function sanitizeElectionForUser(election, userId, deviceId) {
     createdById: election.createdById,
     createdByName: election.createdByName,
     isOpen: election.isOpen,
+    closesAt: election.closesAt,
+    winner: election.winner || null,
     createdAt: election.createdAt,
     candidates: election.candidates,
     totalVotes,
