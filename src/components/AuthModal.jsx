@@ -60,7 +60,7 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
       const res = await api.forgotPassword(email);
       setOtpSent(true);
       setDemoOtpHint(res.demoOtp || '');
-      setInfo('6-digit reset code taiyar hai! Neeche code aur naya password daalein.');
+      setInfo(res.message || '6-digit reset code taiyar hai! Neeche code aur naya password daalein.');
     } catch (err) {
       setError(err.message);
     } finally {

@@ -30,6 +30,7 @@ export function SettingsModal({
   const [name, setName] = useState(authUser?.name || profile.name || '');
   const [college, setCollege] = useState(authUser?.college || '');
   const [course, setCourse] = useState(authUser?.course || '');
+  const [rollNo, setRollNo] = useState(authUser?.rollNo || '');
   const [monthlyBudget, setMonthlyBudget] = useState(String(profile.monthlyBudget));
   const [upiId, setUpiId] = useState(profile.upiId || '');
 
@@ -60,6 +61,7 @@ export function SettingsModal({
         name: name.trim() || 'Student',
         college: college.trim(),
         course: course.trim(),
+        rollNo: rollNo.trim().toUpperCase(),
       });
       if (res.user) onUpdateAuthUser(res.user);
       showToast('Profile & Budget saved ✅');
@@ -214,6 +216,15 @@ export function SettingsModal({
                   />
                 </label>
               </div>
+              <label>
+                <span>College Roll No. / Student ID</span>
+                <input
+                  type="text"
+                  value={rollNo}
+                  onChange={(e) => setRollNo(e.target.value.toUpperCase())}
+                  placeholder="e.g. BCA24-042"
+                />
+              </label>
               <div className="two-col-inputs">
                 <label>
                   <span>Monthly Budget (₹)</span>

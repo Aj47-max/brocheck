@@ -2340,6 +2340,74 @@ select {
   cursor: pointer;
 }
 
+.roll-verify-box {
+  margin-top: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(200, 255, 61, 0.3);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+.roll-verify-box label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.roll-verify-box span {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--lime);
+}
+
+.roll-verify-box input {
+  width: 100%;
+  min-width: 0;
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 9px 11px;
+  font-size: 0.88rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  outline: none;
+}
+
+.roll-verify-box input:focus {
+  border-color: var(--lime);
+}
+
+.roll-toggle-row {
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 9px !important;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 12px;
+  cursor: pointer;
+}
+
+.roll-toggle-row input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--lime);
+}
+
+.mail-details-box {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+
+.mail-details-box summary {
+  cursor: pointer;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #ddd6fe;
+}
+
 .approve-btn {
   border: 1px solid rgba(34, 197, 94, 0.4);
   background: rgba(34, 197, 94, 0.16);

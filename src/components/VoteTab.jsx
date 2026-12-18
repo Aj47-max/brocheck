@@ -321,6 +321,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [showCreate, setShowCreate] = useState(false);
   const [showNominate, setShowNominate] = useState(false);
   const [superVoteTarget, setSuperVoteTarget] = useState(null);
+  const [voterRollNo, setVoterRollNo] = useState(user?.rollNo || '');
   const [nowMs, setNowMs] = useState(Date.now());
 
   // Candidate Nomination Form (₹499)
@@ -339,6 +340,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
 
   // Create Election / Contest Form
   const [createKind, setCreateKind] = useState('official');
+  const [requireRollNo, setRequireRollNo] = useState(true);
   const [title, setTitle] = useState('');
   const [orgName, setOrgName] = useState('');
   const [position, setPosition] = useState('Class Representative');
@@ -433,8 +435,12 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
 
   async function handleCastVote(candidateId) {
     if (!activeElection) return;
+    if (activeElection.requireRollNo && voterRollNo.trim().length < 3) {
+      showToast('Vote karne se pehle apna College Roll No. / ID daalein 🎓');
+      return;
+    }
     try {
-      const res = await api.castVote(activeElection.id, candidateId);
+      const res = await api.castVote(activeElection.id, candidateId, voterRollNo);
       setElections((prev) => prev.map((e) => (e.id === res.election.id ? res.election : e)));
       showToast(`✅ Vote Recorded! Receipt: ${res.receiptCode}`);
     } catch (err) {
@@ -472,6 +478,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
       return;
     }
     setCreateKind(section);
+    setRequireRollNo(section === 'official');
     setPosition(section === 'fun' ? 'Campus King 2026' : 'Class Representative');
     setShowCreate(true);
   }
@@ -481,6 +488,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
     try {
       const res = await api.createElection({
         kind: createKind,
+        requireRollNo,
         title,
         orgName,
         position,
@@ -781,6 +789,20 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                     ? `Free vote locked (${activeElection.receiptCode})! Ab ${formatINR(superVoteFee)} Super-Vote se boost kar sakte ho 👑`
                     : `Aapka vote lock ho chuka hai! Receipt: ${activeElection.receiptCode}`}
                 </span>
+              </div>
+            )}
+
+            {activeElection.requireRollNo && activeElection.isOpen && !activeElection.hasVoted && (
+              <div className="roll-verify-box">
+                <label>
+                  <span>🎓 College Roll No. / Student ID (1 Roll No. = 1 Vote)</span>
+                  <input
+                    type="text"
+                    value={voterRollNo}
+                    onChange={(e) => setVoterRollNo(e.target.value.toUpperCase())}
+                    placeholder="e.g. BCA24-042"
+                  />
+                </label>
               </div>
             )}
           </div>
@@ -1107,24 +1129,38 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
               </button>
             </div>
 
-            <div className="auth-subtoggle">
+              <div className="auth-subtoggle">
               <button
                 type="button"
                 className={createKind === 'official' ? 'active' : ''}
-                onClick={() => setCreateKind('official')}
+                onClick={() => {
+                  setCreateKind('official');
+                  setRequireRollNo(true);
+                }}
               >
                 Official Election
               </button>
               <button
                 type="button"
                 className={createKind === 'fun' ? 'active' : ''}
-                onClick={() => setCreateKind('fun')}
+                onClick={() => {
+                  setCreateKind('fun');
+                  setRequireRollNo(false);
+                }}
               >
                 Fun King Contest ({formatINR(superVoteFee)})
               </button>
             </div>
 
             <form onSubmit={handleCreateSubmit} className="stack-form">
+              <label className="roll-toggle-row">
+                <input
+                  type="checkbox"
+                  checked={requireRollNo}
+                  onChange={(e) => setRequireRollNo(e.target.checked)}
+                />
+                <span>Require College Roll No. / ID to Vote (Anti-Fake Lock)</span>
+              </label>
               <label>
                 <span>{createKind === 'fun' ? 'Contest Title' : 'Election Title'}</span>
                 <input

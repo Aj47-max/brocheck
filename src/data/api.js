@@ -101,6 +101,7 @@ function createDefaultLocalElection() {
   return {
     id: 'elec-campus-demo',
     kind: 'official',
+    requireRollNo: true,
     joinCode: 'CAMPUS1',
     title: 'College Tech Fest & CR Election',
     orgName: 'National Campus Demo',
@@ -112,6 +113,7 @@ function createDefaultLocalElection() {
     createdAt: new Date().toISOString(),
     votedUserIds: [],
     votedDeviceIds: [],
+    votedRollNos: [],
     receiptsByUser: {},
     candidates: [
       {
@@ -269,6 +271,7 @@ function sanitize(u) {
     ...safe,
     college: safe.college || '',
     course: safe.course || '',
+    rollNo: safe.rollNo || '',
     referralCode: safe.referralCode || 'BRO-USER',
     referralCount: Number(safe.referralCount || 0),
     proExpiresAt: safe.proExpiresAt || null,
@@ -297,6 +300,7 @@ function sanitizeElection(election, userId, deviceId) {
   return {
     id: election.id,
     kind: election.kind || 'official',
+    requireRollNo: Boolean(election.requireRollNo),
     joinCode: election.joinCode,
     title: election.title,
     orgName: election.orgName,
@@ -446,6 +450,9 @@ async function localRequest(path, options = {}) {
     if (typeof body.name === 'string' && body.name.trim()) user.name = body.name.trim();
     if (typeof body.college === 'string') user.college = body.college.trim();
     if (typeof body.course === 'string') user.course = body.course.trim();
+    if (typeof body.rollNo === 'string') {
+      user.rollNo = body.rollNo.trim().toUpperCase().replace(/\s+/g, '');
+    }
     if (body.notifications && typeof body.notifications === 'object') {
       user.notifications = { ...(user.notifications || {}), ...body.notifications };
     }
@@ -608,6 +615,7 @@ async function localRequest(path, options = {}) {
     const elec = {
       id: `elec-${Date.now()}`,
       kind: body.kind === 'fun' ? 'fun' : 'official',
+      requireRollNo: body.requireRollNo !== undefined ? Boolean(body.requireRollNo) : body.kind !== 'fun',
       joinCode,
       title: String(body.title).trim(),
       orgName: String(body.orgName || 'Campus Election').trim(),
@@ -619,6 +627,7 @@ async function localRequest(path, options = {}) {
       createdAt: new Date().toISOString(),
       votedUserIds: [],
       votedDeviceIds: [],
+      votedRollNos: [],
       receiptsByUser: {},
       candidates,
     };
@@ -635,21 +644,37 @@ async function localRequest(path, options = {}) {
     const elec = (db.elections || []).find((e) => e.id === voteMatch[1]);
     if (!elec) throw new Error('Election not found');
     if (!elec.isOpen) throw new Error('Voting band ho chuki hai.');
+    elec.votedRollNos = elec.votedRollNos || [];
+    const rollNo = String(body.rollNo || user.rollNo || '')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, '');
     if (elec.votedUserIds.includes(user.id)) {
       throw new Error('Aapka account pehle hi is election mein vote kar chuka hai!');
     }
     if (elec.votedDeviceIds.includes(deviceId)) {
       throw new Error('Anti-Fake Vote Guard: Is mobile device se pehle hi 1 vote pad chuka hai!');
     }
+    if (elec.requireRollNo) {
+      if (rollNo.length < 3) throw new Error('Vote karne ke liye apna College Roll No. / ID daalein!');
+      if (elec.votedRollNos.includes(rollNo)) {
+        throw new Error(`Roll No. "${rollNo}" se pehle hi vote pad chuka hai!`);
+      }
+    }
     const cand = elec.candidates.find((c) => c.id === body.candidateId);
     if (!cand) throw new Error('Candidate not found');
     cand.votes += 1;
     elec.votedUserIds.push(user.id);
     elec.votedDeviceIds.push(deviceId);
+    if (elec.requireRollNo && rollNo) {
+      elec.votedRollNos.push(rollNo);
+      if (!user.rollNo) user.rollNo = rollNo;
+    }
     const receiptCode = 'BC-' + Math.random().toString(16).slice(2, 6).toUpperCase();
     elec.receiptsByUser[user.id] = {
       candidateId: cand.id,
       receiptCode,
+      rollNo: elec.requireRollNo ? rollNo : null,
       votedAt: new Date().toISOString(),
     };
     saveLocalDb(db);
@@ -861,16 +886,18 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  castVote: (electionId, candidateId) =>
+  castVote: (electionId, candidateId, rollNo = '') =>
     request(`/api/elections/${electionId}/vote`, {
       method: 'POST',
-      body: JSON.stringify({ candidateId, deviceId: getDeviceId() }),
+      body: JSON.stringify({ candidateId, rollNo, deviceId: getDeviceId() }),
     }),
   toggleElection: (electionId) =>
     request(`/api/elections/${electionId}/toggle`, { method: 'POST' }),
   adminOverview: () => request('/api/admin/overview'),
   updateAdminSettings: (payload) =>
     request('/api/admin/settings', { method: 'POST', body: JSON.stringify(payload) }),
+  testAdminEmail: (to) =>
+    request('/api/admin/test-email', { method: 'POST', body: JSON.stringify({ to }) }),
   reviewPayment: (id, action) =>
     request(`/api/admin/payments/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
   reviewNomination: (id, action) =>

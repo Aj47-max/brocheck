@@ -127,6 +127,7 @@ function createSampleElection() {
   return {
     id: 'elec-campus-demo',
     kind: 'official',
+    requireRollNo: true,
     joinCode: 'CAMPUS1',
     title: 'College Tech Fest & CR Election',
     orgName: 'National Campus Demo',
@@ -138,6 +139,7 @@ function createSampleElection() {
     createdAt: new Date().toISOString(),
     votedUserIds: [],
     votedDeviceIds: [],
+    votedRollNos: [],
     receiptsByUser: {},
     candidates: [
       {
@@ -183,6 +185,7 @@ function createSampleFunContest() {
     createdAt: new Date().toISOString(),
     votedUserIds: [],
     votedDeviceIds: [],
+    votedRollNos: [],
     receiptsByUser: {},
     candidates: [
       {
@@ -225,6 +228,14 @@ function createInitialDb() {
       proPriceQuarterly: 79,
       proPlusPrice: 499,
       superVotePrice: 10,
+      mail: {
+        smtpHost: '',
+        smtpPort: 465,
+        smtpUser: '',
+        smtpPass: '',
+        fromEmail: '',
+        resendApiKey: '',
+      },
     },
     users: [
       {
@@ -351,6 +362,7 @@ export function sanitizeUser(user) {
     ...safe,
     college: safe.college || '',
     course: safe.course || '',
+    rollNo: safe.rollNo || '',
     referralCode: safe.referralCode || 'BRO-USER',
     referralCount: Number(safe.referralCount || 0),
     proExpiresAt: safe.proExpiresAt || null,
@@ -380,6 +392,7 @@ export function sanitizeElectionForUser(election, userId, deviceId) {
   return {
     id: election.id,
     kind: election.kind || 'official',
+    requireRollNo: Boolean(election.requireRollNo),
     joinCode: election.joinCode,
     title: election.title,
     orgName: election.orgName,

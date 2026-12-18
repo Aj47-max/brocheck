@@ -22,6 +22,12 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
   const [proPriceQuarterly, setProPriceQuarterly] = useState('79');
   const [proPlusPrice, setProPlusPrice] = useState('499');
   const [superVotePrice, setSuperVotePrice] = useState('10');
+  const [smtpHost, setSmtpHost] = useState('smtp.gmail.com');
+  const [smtpPort, setSmtpPort] = useState('465');
+  const [smtpUser, setSmtpUser] = useState('');
+  const [smtpPass, setSmtpPass] = useState('');
+  const [fromEmail, setFromEmail] = useState('');
+  const [resendApiKey, setResendApiKey] = useState('');
   const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -35,6 +41,12 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
       setProPriceQuarterly(String(data.settings.proPriceQuarterly || 79));
       setProPlusPrice(String(data.settings.proPlusPrice || 499));
       setSuperVotePrice(String(data.settings.superVotePrice || 10));
+      setSmtpHost(data.settings.mail?.smtpHost || 'smtp.gmail.com');
+      setSmtpPort(String(data.settings.mail?.smtpPort || 465));
+      setSmtpUser(data.settings.mail?.smtpUser || '');
+      setSmtpPass(data.settings.mail?.smtpPass || '');
+      setFromEmail(data.settings.mail?.fromEmail || '');
+      setResendApiKey(data.settings.mail?.resendApiKey || '');
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -57,14 +69,31 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
         proPriceQuarterly: Number(proPriceQuarterly),
         proPlusPrice: Number(proPlusPrice),
         superVotePrice: Number(superVotePrice),
+        mail: {
+          smtpHost,
+          smtpPort: Number(smtpPort) || 465,
+          smtpUser,
+          smtpPass,
+          fromEmail,
+          resendApiKey,
+        },
       });
       onSettingsUpdated(res.settings);
-      showToast('Merchant UPI & Plan Prices updated ✅');
+      showToast('Merchant UPI, Prices & Email OTP Settings saved ✅');
       loadData();
     } catch (err) {
       showToast(err.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleTestEmail() {
+    try {
+      const res = await api.testAdminEmail();
+      showToast(res.message);
+    } catch (err) {
+      showToast(err.message);
     }
   }
 
@@ -239,8 +268,76 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
               onChange={(e) => setSuperVotePrice(e.target.value)}
             />
           </label>
+
+          <details className="mail-details-box">
+            <summary>📧 Real Email OTP Settings (Gmail SMTP / Resend)</summary>
+            <div className="stack-form" style={{ marginTop: 10 }}>
+              <label>
+                <span>Resend API Key (Fastest — optional)</span>
+                <input
+                  type="password"
+                  value={resendApiKey}
+                  onChange={(e) => setResendApiKey(e.target.value)}
+                  placeholder="re_xxxxxxxx..."
+                />
+              </label>
+              <div className="two-col-inputs">
+                <label>
+                  <span>SMTP Host</span>
+                  <input
+                    type="text"
+                    value={smtpHost}
+                    onChange={(e) => setSmtpHost(e.target.value)}
+                    placeholder="smtp.gmail.com"
+                  />
+                </label>
+                <label>
+                  <span>SMTP Port</span>
+                  <input
+                    type="number"
+                    value={smtpPort}
+                    onChange={(e) => setSmtpPort(e.target.value)}
+                    placeholder="465"
+                  />
+                </label>
+              </div>
+              <div className="two-col-inputs">
+                <label>
+                  <span>SMTP Email / User</span>
+                  <input
+                    type="text"
+                    value={smtpUser}
+                    onChange={(e) => setSmtpUser(e.target.value)}
+                    placeholder="yourgmail@gmail.com"
+                  />
+                </label>
+                <label>
+                  <span>App Password</span>
+                  <input
+                    type="password"
+                    value={smtpPass}
+                    onChange={(e) => setSmtpPass(e.target.value)}
+                    placeholder="16-char app password"
+                  />
+                </label>
+              </div>
+              <label>
+                <span>From Email (Optional)</span>
+                <input
+                  type="email"
+                  value={fromEmail}
+                  onChange={(e) => setFromEmail(e.target.value)}
+                  placeholder="noreply@yourdomain.com"
+                />
+              </label>
+              <button type="button" className="secondary-cta" onClick={handleTestEmail}>
+                Send Test OTP Email
+              </button>
+            </div>
+          </details>
+
           <button type="submit" className="primary-cta" disabled={saving}>
-            <Save size={15} /> {saving ? 'Saving...' : 'Save UPI & Pricing'}
+            <Save size={15} /> {saving ? 'Saving...' : 'Save UPI, Pricing & Email'}
           </button>
         </form>
       </section>

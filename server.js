@@ -16,6 +16,7 @@ import {
   computeWinner,
   generateReferralCode,
 } from './server/store.js';
+import { sendOtpEmail } from './server/mailer.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'dist');
@@ -80,9 +81,10 @@ function generateJoinCode() {
 async function handleApi(req, res, pathname) {
   const db = readDb();
 
-  // Public config (Merchant UPI + Pro & Premium+ pricing)
+  // Public config (Merchant UPI + Pro & Premium+ pricing, never exposes SMTP/API secrets)
   if (req.method === 'GET' && pathname === '/api/config') {
-    return sendJson(res, 200, { settings: db.settings });
+    const { mail, ...publicSettings } = db.settings || {};
+    return sendJson(res, 200, { settings: publicSettings });
   }
 
   // Register Customer (supports optional referralCode)
@@ -178,7 +180,7 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { user: sanitizeUser(user), settings: db.settings });
   }
 
-  // Forgot Password: Request 6-digit Reset Code
+  // Forgot Password: Request 6-digit Reset Code (Real Email via SMTP/Resend, or demo fallback)
   if (req.method === 'POST' && pathname === '/api/auth/forgot-password') {
     const body = await readBody(req);
     const email = String(body.email || '').trim().toLowerCase();
@@ -193,8 +195,23 @@ async function handleApi(req, res, pathname) {
       expiresAt: Date.now() + 10 * 60 * 1000,
     };
     writeDb(db);
+
+    const mailRes = await sendOtpEmail({
+      to: email,
+      otp,
+      mailConfig: db.settings?.mail || {},
+    });
+
+    if (mailRes.sent) {
+      return sendJson(res, 200, {
+        message: `6-digit reset code aapke email (${email}) par bhej diya gaya hai!`,
+        emailSent: true,
+        provider: mailRes.provider,
+      });
+    }
     return sendJson(res, 200, {
-      message: '6-digit reset code generated!',
+      message: 'Local demo mode: SMTP/Resend configure nahi hai, code screen par diya gaya hai.',
+      emailSent: false,
       demoOtp: otp,
     });
   }
@@ -256,6 +273,9 @@ async function handleApi(req, res, pathname) {
     }
     if (typeof body.course === 'string') {
       user.course = body.course.trim();
+    }
+    if (typeof body.rollNo === 'string') {
+      user.rollNo = body.rollNo.trim().toUpperCase().replace(/\s+/g, '');
     }
     if (body.notifications && typeof body.notifications === 'object') {
       user.notifications = {
@@ -448,6 +468,7 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const title = String(body.title || '').trim();
     const kind = body.kind === 'fun' ? 'fun' : 'official';
+    const requireRollNo = body.requireRollNo !== undefined ? Boolean(body.requireRollNo) : kind === 'official';
     const orgName = String(body.orgName || '').trim();
     const position = String(body.position || '').trim();
     const rawCandidates = Array.isArray(body.candidates) ? body.candidates : [];
@@ -476,6 +497,7 @@ async function handleApi(req, res, pathname) {
     const election = {
       id: `elec-${Date.now()}`,
       kind,
+      requireRollNo,
       joinCode,
       title,
       orgName: orgName || 'Campus Election',
@@ -487,6 +509,7 @@ async function handleApi(req, res, pathname) {
       createdAt: new Date().toISOString(),
       votedUserIds: [],
       votedDeviceIds: [],
+      votedRollNos: [],
       receiptsByUser: {},
       candidates,
     };
@@ -497,7 +520,7 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 201, { election: sanitizeElectionForUser(election, user.id, deviceId) });
   }
 
-  // Elections: Cast Vote (1 Account + 1 Mobile Device = Strictly 1 Vote)
+  // Elections: Cast Vote (3-Layer Anti-Fake Lock: 1 Account + 1 Device + 1 College Roll No.)
   const voteMatch = pathname.match(/^\/api\/elections\/([^/]+)\/vote$/);
   if (req.method === 'POST' && voteMatch) {
     const user = getAuthUser(req, db);
@@ -506,6 +529,10 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const deviceId = getDeviceId(req, body);
     const candidateId = String(body.candidateId || '');
+    const rollNo = String(body.rollNo || user.rollNo || '')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, '');
 
     if (!deviceId) {
       return sendJson(res, 400, { error: 'Device verification missing.' });
@@ -517,6 +544,7 @@ async function handleApi(req, res, pathname) {
 
     election.votedUserIds = election.votedUserIds || [];
     election.votedDeviceIds = election.votedDeviceIds || [];
+    election.votedRollNos = election.votedRollNos || [];
     election.receiptsByUser = election.receiptsByUser || {};
 
     if (election.votedUserIds.includes(user.id)) {
@@ -527,6 +555,16 @@ async function handleApi(req, res, pathname) {
         error: 'Anti-Fake Vote Guard: Is mobile device se pehle hi 1 vote pad chuka hai!',
       });
     }
+    if (election.requireRollNo) {
+      if (rollNo.length < 3) {
+        return sendJson(res, 400, { error: 'Vote karne ke liye apna College Roll No. / ID daalein!' });
+      }
+      if (election.votedRollNos.includes(rollNo)) {
+        return sendJson(res, 409, {
+          error: `Roll No. "${rollNo}" se pehle hi vote pad chuka hai!`,
+        });
+      }
+    }
 
     const candidate = election.candidates.find((c) => c.id === candidateId);
     if (!candidate) return sendJson(res, 404, { error: 'Candidate not found' });
@@ -534,11 +572,16 @@ async function handleApi(req, res, pathname) {
     candidate.votes = Number(candidate.votes || 0) + 1;
     election.votedUserIds.push(user.id);
     election.votedDeviceIds.push(deviceId);
+    if (election.requireRollNo && rollNo) {
+      election.votedRollNos.push(rollNo);
+      if (!user.rollNo) user.rollNo = rollNo;
+    }
 
     const receiptCode = 'BC-' + crypto.randomBytes(2).toString('hex').toUpperCase();
     election.receiptsByUser[user.id] = {
       candidateId: candidate.id,
       receiptCode,
+      rollNo: election.requireRollNo ? rollNo : null,
       votedAt: new Date().toISOString(),
     };
 
@@ -587,8 +630,18 @@ async function handleApi(req, res, pathname) {
       .filter((sv) => sv.status === 'approved')
       .reduce((sum, sv) => sum + Number(sv.amount || 0), 0);
 
+    const { mail, ...publicSettings } = db.settings || {};
+    const maskedMail = {
+      smtpHost: mail?.smtpHost || '',
+      smtpPort: mail?.smtpPort || 465,
+      smtpUser: mail?.smtpUser || '',
+      smtpPass: mail?.smtpPass ? '••••••••' : '',
+      fromEmail: mail?.fromEmail || '',
+      resendApiKey: mail?.resendApiKey ? '••••••••' : '',
+    };
+
     return sendJson(res, 200, {
-      settings: db.settings,
+      settings: { ...publicSettings, mail: maskedMail },
       customers,
       payments: db.payments,
       nominations: db.nominations || [],
@@ -689,15 +742,47 @@ async function handleApi(req, res, pathname) {
     }
 
     db.settings = {
+      ...(db.settings || {}),
       merchantUpiId,
       merchantName: merchantName || db.settings.merchantName,
       proPriceMonthly,
       proPriceQuarterly,
       proPlusPrice,
       superVotePrice,
+      mail: body.mail
+        ? {
+            ...(db.settings?.mail || {}),
+            smtpHost: String(body.mail.smtpHost || '').trim(),
+            smtpPort: Number(body.mail.smtpPort) || 465,
+            smtpUser: String(body.mail.smtpUser || '').trim(),
+            smtpPass:
+              body.mail.smtpPass === '••••••••'
+                ? db.settings?.mail?.smtpPass || ''
+                : String(body.mail.smtpPass || '').trim(),
+            fromEmail: String(body.mail.fromEmail || '').trim(),
+            resendApiKey:
+              body.mail.resendApiKey === '••••••••'
+                ? db.settings?.mail?.resendApiKey || ''
+                : String(body.mail.resendApiKey || '').trim(),
+          }
+        : db.settings?.mail || {},
     };
     writeDb(db);
-    return sendJson(res, 200, { settings: db.settings });
+    const { mail, ...publicSettings } = db.settings;
+    return sendJson(res, 200, { settings: publicSettings });
+  }
+
+  // Admin: Send Test OTP Email
+  if (req.method === 'POST' && pathname === '/api/admin/test-email') {
+    const user = getAuthUser(req, db);
+    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+    const body = await readBody(req);
+    const to = String(body.to || user.email).trim();
+    const resMail = await sendOtpEmail({ to, otp: '482910', mailConfig: db.settings?.mail || {} });
+    if (!resMail.sent) {
+      return sendJson(res, 400, { error: 'SMTP ya Resend API Key set nahi hai.' });
+    }
+    return sendJson(res, 200, { message: `Test email sent to ${to} via ${resMail.provider} ✅` });
   }
 
   // Admin: Approve / Reject Payment
