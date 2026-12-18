@@ -21,6 +21,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
   const [proPriceMonthly, setProPriceMonthly] = useState('29');
   const [proPriceQuarterly, setProPriceQuarterly] = useState('79');
   const [proPlusPrice, setProPlusPrice] = useState('499');
+  const [superVotePrice, setSuperVotePrice] = useState('10');
   const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -33,6 +34,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
       setProPriceMonthly(String(data.settings.proPriceMonthly || 29));
       setProPriceQuarterly(String(data.settings.proPriceQuarterly || 79));
       setProPlusPrice(String(data.settings.proPlusPrice || 499));
+      setSuperVotePrice(String(data.settings.superVotePrice || 10));
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -54,6 +56,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
         proPriceMonthly: Number(proPriceMonthly),
         proPriceQuarterly: Number(proPriceQuarterly),
         proPlusPrice: Number(proPlusPrice),
+        superVotePrice: Number(superVotePrice),
       });
       onSettingsUpdated(res.settings);
       showToast('Merchant UPI & Plan Prices updated ✅');
@@ -89,6 +92,20 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
     }
   }
 
+  async function handleReviewSuperVote(id, action) {
+    try {
+      await api.reviewSuperVote(id, action);
+      showToast(
+        action === 'approve'
+          ? '👑 Super-Vote approved! +5 Points added to contender'
+          : 'Super-Vote rejected'
+      );
+      loadData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   async function handleTierChange(userId, tier) {
     try {
       await api.setUserTier(userId, tier);
@@ -106,6 +123,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
   const stats = overview?.stats || {};
   const payments = overview?.payments || [];
   const nominations = overview?.nominations || [];
+  const superVotes = overview?.superVotes || [];
   const customers = overview?.customers || [];
 
   return (
@@ -212,10 +230,73 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
               />
             </label>
           </div>
+          <label>
+            <span>Fun Contest Super-Vote Price (₹ for +5 Votes)</span>
+            <input
+              type="number"
+              min="1"
+              value={superVotePrice}
+              onChange={(e) => setSuperVotePrice(e.target.value)}
+            />
+          </label>
           <button type="submit" className="primary-cta" disabled={saving}>
             <Save size={15} /> {saving ? 'Saving...' : 'Save UPI & Pricing'}
           </button>
         </form>
+      </section>
+
+      {/* Fun Contest ₹10 Super-Votes Queue */}
+      <section className="section-block">
+        <div className="section-head">
+          <h3>👑 Fun Contest Super-Votes ({superVotes.length})</h3>
+        </div>
+        {superVotes.length === 0 ? (
+          <div className="empty-card">
+            Abhi koi ₹10 Super-Vote request nahi aayi hai. Fun Contest mein fans jab support bhejenge toh yahan dikhega!
+          </div>
+        ) : (
+          <div className="admin-list">
+            {superVotes.map((sv) => (
+              <div key={sv.id} className="admin-item-card">
+                <div className="admin-item-top">
+                  <div>
+                    <strong>
+                      👑 {sv.candidateName} (+{sv.boostVotes} Votes)
+                    </strong>
+                    <div className="muted-sub">
+                      By {sv.userName} • {sv.electionTitle}
+                    </div>
+                  </div>
+                  <div className="split-amt-box">
+                    <strong>{formatINR(sv.amount)}</strong>
+                    <span className={`pay-status ${sv.status}`}>{sv.status.toUpperCase()}</span>
+                  </div>
+                </div>
+                <div className="utr-line">
+                  UTR: <code>{sv.utr}</code> • {sv.userEmail}
+                </div>
+                {sv.status === 'pending' && (
+                  <div className="admin-review-actions">
+                    <button
+                      type="button"
+                      className="approve-btn"
+                      onClick={() => handleReviewSuperVote(sv.id, 'approve')}
+                    >
+                      <Check size={14} /> Approve +5 Votes
+                    </button>
+                    <button
+                      type="button"
+                      className="reject-btn"
+                      onClick={() => handleReviewSuperVote(sv.id, 'reject')}
+                    >
+                      <X size={14} /> Reject
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Candidate Nominations Queue (₹499) */}

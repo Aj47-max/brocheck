@@ -15,11 +15,12 @@ import {
   ExternalLink,
   QrCode,
   Clock,
+  Flame,
 } from 'lucide-react';
 import { api } from '../data/api';
 import { buildUpiLink, formatINR } from '../data/storage';
 
-function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, onConfirm }) {
+function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, label = 'Hold 1s to Vote 🔒', onConfirm }) {
   const [progress, setProgress] = useState(0);
   const [holding, setHolding] = useState(false);
   const timerRef = useRef(null);
@@ -77,7 +78,7 @@ function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, onConfirm })
     return (
       <div className="smart-locked-badge">
         <Lock size={13} />
-        <span>Voting Locked</span>
+        <span>Free Vote Used</span>
       </div>
     );
   }
@@ -95,7 +96,7 @@ function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, onConfirm })
       <span className="smart-vote-fill" style={{ width: `${progress}%` }} />
       <span className="smart-vote-label">
         <Vote size={15} />
-        <span>{holding ? `Locking Vote... ${progress}%` : 'Hold 1s to Vote 🔒'}</span>
+        <span>{holding ? `Locking Vote... ${progress}%` : label}</span>
       </span>
     </button>
   );
@@ -106,11 +107,14 @@ const CAND_EMOJIS = ['🚀', '🎤', '🏆', '🔥', '🎓', '⚡'];
 export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [elections, setElections] = useState([]);
   const [myNominations, setMyNominations] = useState([]);
+  const [mySuperVotes, setMySuperVotes] = useState([]);
+  const [section, setSection] = useState('official'); // 'official' | 'fun'
   const [selectedId, setSelectedId] = useState('');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [showNominate, setShowNominate] = useState(false);
+  const [superVoteTarget, setSuperVoteTarget] = useState(null);
 
   // Candidate Nomination Form (₹499)
   const [nomName, setNomName] = useState(user?.name || '');
@@ -121,7 +125,13 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [showNomQr, setShowNomQr] = useState(false);
   const [nomLoading, setNomLoading] = useState(false);
 
-  // Create Election Form
+  // ₹10 Super Vote Modal
+  const [svUtr, setSvUtr] = useState('');
+  const [showSvQr, setShowSvQr] = useState(false);
+  const [svLoading, setSvLoading] = useState(false);
+
+  // Create Election / Contest Form
+  const [createKind, setCreateKind] = useState('official');
   const [title, setTitle] = useState('');
   const [orgName, setOrgName] = useState('');
   const [position, setPosition] = useState('Class Representative');
@@ -132,6 +142,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
 
   const canHost = Boolean(user?.isProPlus || user?.role === 'admin');
   const candidateFee = settings?.proPlusPrice || 499;
+  const superVoteFee = settings?.superVotePrice || 10;
 
   const loadElections = useCallback(async () => {
     setLoading(true);
@@ -140,12 +151,15 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
       const list = res.elections || [];
       setElections(list);
       setMyNominations(res.myNominations || []);
+      setMySuperVotes(res.mySuperVotes || []);
+
       const urlCode = new URLSearchParams(window.location.search).get('vote');
       if (urlCode) {
         const found = list.find((e) => e.joinCode.toUpperCase() === urlCode.toUpperCase());
-        if (found) setSelectedId(found.id);
-      } else if (list.length > 0) {
-        setSelectedId((prev) => (list.some((e) => e.id === prev) ? prev : list[0].id));
+        if (found) {
+          setSection(found.kind === 'fun' ? 'fun' : 'official');
+          setSelectedId(found.id);
+        }
       }
     } catch (err) {
       showToast(err.message);
@@ -158,14 +172,28 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
     loadElections();
   }, [loadElections]);
 
-  const activeElection = elections.find((e) => e.id === selectedId) || elections[0] || null;
+  const sectionElections = elections.filter((e) => (e.kind || 'official') === section);
+  const activeElection =
+    sectionElections.find((e) => e.id === selectedId) || sectionElections[0] || null;
+  const isFunSection = section === 'fun';
+
   const activeNom = myNominations.find((n) => n.electionId === activeElection?.id);
+  const leaderId = activeElection?.candidates?.length
+    ? [...activeElection.candidates].sort((a, b) => b.votes - a.votes)[0]?.id
+    : null;
 
   const nomUpiLink = buildUpiLink(
     settings?.merchantUpiId || 'ahirarjun47-8@oksbi',
     settings?.merchantName || 'A. J • BroCheck',
     candidateFee,
     `Candidate Form (${activeElection?.joinCode || 'Election'})`
+  );
+
+  const svUpiLink = buildUpiLink(
+    settings?.merchantUpiId || 'ahirarjun47-8@oksbi',
+    settings?.merchantName || 'A. J • BroCheck',
+    superVoteFee,
+    `SuperVote ${superVoteTarget?.name || ''}`
   );
 
   async function handleJoinCode(e) {
@@ -181,6 +209,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
             ? prev.map((x) => (x.id === res.election.id ? res.election : x))
             : [res.election, ...prev];
         });
+        setSection(res.election.kind === 'fun' ? 'fun' : 'official');
         setSelectedId(res.election.id);
         setJoinCodeInput('');
         showToast(`Joined: ${res.election.title} 🗳️`);
@@ -213,7 +242,10 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
 
   function handleShareElection(elec) {
     const shareUrl = `${window.location.origin}/?vote=${elec.joinCode}`;
-    const msg = `🗳️ *${elec.title}* (${elec.orgName})\nPosition: ${elec.position}\n\nVote dene ya Candidate form bharne ke liye BroCheck open karein:\n👉 Code: *${elec.joinCode}*\nLink: ${shareUrl}\n\n🔒 1 Mobile = 1 Vote (Zero Fake Votes)`;
+    const msg =
+      elec.kind === 'fun'
+        ? `👑 *${elec.title}* (${elec.orgName})\nApne favourite ko King/Star banane ke liye Free Vote ya ₹${superVoteFee} Super-Vote (+5 Points) bhejo!\n👉 Code: *${elec.joinCode}*\nLink: ${shareUrl}`
+        : `🗳️ *${elec.title}* (${elec.orgName})\nPosition: ${elec.position}\n\nVote dene ya Candidate form bharne ke liye BroCheck open karein:\n👉 Code: *${elec.joinCode}*\nLink: ${shareUrl}\n\n🔒 1 Mobile = 1 Vote (Zero Fake Votes)`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noreferrer');
     if (navigator.clipboard) {
       navigator.clipboard.writeText(elec.joinCode).catch(() => {});
@@ -223,10 +255,12 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
 
   function handleOpenCreate() {
     if (!canHost) {
-      showToast(`Election host karne ke liye Premium+ (${formatINR(candidateFee)}) chahiye 👑`);
+      showToast(`Host karne ke liye Premium+ (${formatINR(candidateFee)}) ya Admin chahiye 👑`);
       onOpenPremiumPlus();
       return;
     }
+    setCreateKind(section);
+    setPosition(section === 'fun' ? 'Campus King 2026' : 'Class Representative');
     setShowCreate(true);
   }
 
@@ -234,12 +268,14 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
     e.preventDefault();
     try {
       const res = await api.createElection({
+        kind: createKind,
         title,
         orgName,
         position,
         candidates,
       });
       setElections((prev) => [res.election, ...prev]);
+      setSection(res.election.kind === 'fun' ? 'fun' : 'official');
       setSelectedId(res.election.id);
       setShowCreate(false);
       setTitle('');
@@ -248,7 +284,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
         { name: '', badge: '', tagline: '', emoji: '🚀' },
         { name: '', badge: '', tagline: '', emoji: '🎤' },
       ]);
-      showToast(`🎉 Election Live! Share Code: ${res.election.joinCode}`);
+      showToast(`🎉 Live! Share Code: ${res.election.joinCode}`);
     } catch (err) {
       showToast(err.message);
     }
@@ -277,33 +313,81 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
     }
   }
 
+  async function handleSuperVoteSubmit(e) {
+    e.preventDefault();
+    if (!activeElection || !superVoteTarget) return;
+    setSvLoading(true);
+    try {
+      const res = await api.submitSuperVote(activeElection.id, {
+        candidateId: superVoteTarget.id,
+        utr: svUtr,
+      });
+      setMySuperVotes((prev) => [res.superVote, ...prev]);
+      setSuperVoteTarget(null);
+      setSvUtr('');
+      showToast(`👑 Super-Vote (${formatINR(superVoteFee)}) submitted! Admin verify hote hi +5 Votes add honge`);
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setSvLoading(false);
+    }
+  }
+
   return (
     <div className="tab-content">
-      {/* Anti-Fake Vote Hero Banner */}
-      <section className="vote-hero-card">
+      {/* Mode Switcher: Official Elections vs Fun Contests */}
+      <div className="vote-mode-switch">
+        <button
+          type="button"
+          className={`vote-mode-btn ${section === 'official' ? 'active' : ''}`}
+          onClick={() => setSection('official')}
+        >
+          <Vote size={15} />
+          <span>CR / Union Elections</span>
+        </button>
+        <button
+          type="button"
+          className={`vote-mode-btn fun ${section === 'fun' ? 'active' : ''}`}
+          onClick={() => setSection('fun')}
+        >
+          <Crown size={15} />
+          <span>Fun King Battle ({formatINR(superVoteFee)})</span>
+        </button>
+      </div>
+
+      {/* Hero Banner */}
+      <section className={`vote-hero-card ${isFunSection ? 'fun-hero' : ''}`}>
         <div className="section-head">
           <div>
-            <span className="eyebrow">CAMPUS &amp; SCHOOL VOTING</span>
-            <h2 className="hero-greeting">BroCheck Ballot 🗳️</h2>
+            <span className="eyebrow">
+              {isFunSection ? 'CAMPUS STAR & KING BATTLE' : 'OFFICIAL CAMPUS ELECTIONS'}
+            </span>
+            <h2 className="hero-greeting">
+              {isFunSection ? 'King / Star Support 👑' : 'BroCheck Ballot 🗳️'}
+            </h2>
           </div>
           <button type="button" className="text-btn" onClick={handleOpenCreate}>
-            {canHost ? <Plus size={14} /> : <Crown size={14} />}
-            <span>{canHost ? 'Host Election' : `Premium+ ${formatINR(candidateFee)}`}</span>
+            <Plus size={14} />
+            <span>{isFunSection ? 'Host Contest' : 'Host Election'}</span>
           </button>
         </div>
 
-        <div className="anti-fake-pill">
-          <ShieldCheck size={14} />
-          <span>1 Mobile + 1 Login = Strictly 1 Vote • Voters Free • Candidates {formatINR(candidateFee)}</span>
+        <div className={`anti-fake-pill ${isFunSection ? 'fun' : ''}`}>
+          {isFunSection ? <Flame size={14} /> : <ShieldCheck size={14} />}
+          <span>
+            {isFunSection
+              ? `1 Free Cheer Vote + ${formatINR(superVoteFee)} Super-Vote (+5 Power Points) to crown the King!`
+              : `1 Mobile + 1 Login = Strictly 1 Vote • Voters Free • Candidate Entry ${formatINR(candidateFee)}`}
+          </span>
         </div>
 
-        {/* Join Election by Code */}
+        {/* Join by Code */}
         <form onSubmit={handleJoinCode} className="join-code-form">
           <input
             type="text"
             value={joinCodeInput}
             onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-            placeholder="Enter Election Code (e.g. CAMPUS1)"
+            placeholder={isFunSection ? 'Enter Contest Code (e.g. KING26)' : 'Enter Election Code (e.g. CAMPUS1)'}
           />
           <button type="submit" className="primary-cta compact">
             <Search size={14} /> Join
@@ -311,10 +395,10 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
         </form>
       </section>
 
-      {/* Election Selector Chips */}
-      {elections.length > 1 && (
+      {/* Selector Chips */}
+      {sectionElections.length > 1 && (
         <div className="election-chips">
-          {elections.map((el) => (
+          {sectionElections.map((el) => (
             <button
               key={el.id}
               type="button"
@@ -328,11 +412,11 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
         </div>
       )}
 
-      {loading && elections.length === 0 ? (
-        <div className="empty-card">Loading active elections...</div>
+      {loading && sectionElections.length === 0 ? (
+        <div className="empty-card">Loading...</div>
       ) : !activeElection ? (
         <div className="empty-card">
-          Abhi koi election active nahi hai. Upar code daalein ya Admin se election create karwayein!
+          Abhi is category mein koi active poll nahi hai. Upar Code daalein ya Admin se start karwayein!
         </div>
       ) : (
         <section className="election-board">
@@ -342,7 +426,8 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                 <span className="group-tag">{activeElection.orgName}</span>
                 <h3 style={{ margin: '4px 0 2px' }}>{activeElection.title}</h3>
                 <span className="muted-sub">
-                  Post: <b>{activeElection.position}</b> • {activeElection.totalVotes} Total Votes
+                  Title: <b>{activeElection.position}</b> • {activeElection.totalVotes} Total{' '}
+                  {isFunSection ? 'Points' : 'Votes'}
                 </span>
               </div>
               <span className={`pay-status ${activeElection.isOpen ? 'approved' : 'rejected'}`}>
@@ -355,7 +440,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                 Code: <code>{activeElection.joinCode}</code>
               </div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {activeElection.isOpen && (
+                {!isFunSection && activeElection.isOpen && (
                   <button
                     type="button"
                     className="mini-action upi"
@@ -386,7 +471,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
               </div>
             </div>
 
-            {activeNom && (
+            {!isFunSection && activeNom && (
               <div className="vote-receipt-banner" style={{ marginTop: 10 }}>
                 {activeNom.status === 'approved' ? (
                   <>
@@ -410,13 +495,15 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
               <div className="vote-receipt-banner">
                 <Sparkles size={15} />
                 <span>
-                  Aapka vote lock ho chuka hai! Receipt: <b>{activeElection.receiptCode}</b>
+                  {isFunSection
+                    ? `Free vote locked (${activeElection.receiptCode})! Ab ${formatINR(superVoteFee)} Super-Vote se boost kar sakte ho 👑`
+                    : `Aapka vote lock ho chuka hai! Receipt: ${activeElection.receiptCode}`}
                 </span>
               </div>
             )}
           </div>
 
-          {/* Candidates List */}
+          {/* Contenders / Candidates List */}
           <div className="candidates-list">
             {activeElection.candidates.map((cand) => {
               const pct =
@@ -424,18 +511,36 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                   ? Math.round((cand.votes / activeElection.totalVotes) * 100)
                   : 0;
               const isVotedFor = activeElection.votedCandidateId === cand.id;
-              const showResults = activeElection.hasVoted || !activeElection.isOpen || canHost;
+              const isLeader = isFunSection && leaderId === cand.id;
+              const showResults =
+                isFunSection || activeElection.hasVoted || !activeElection.isOpen || canHost;
+              const pendingSv = mySuperVotes.find(
+                (sv) =>
+                  sv.electionId === activeElection.id &&
+                  sv.candidateId === cand.id &&
+                  sv.status === 'pending'
+              );
 
               return (
-                <div key={cand.id} className={`candidate-card ${isVotedFor ? 'voted' : ''}`}>
+                <div
+                  key={cand.id}
+                  className={`candidate-card ${isVotedFor ? 'voted' : ''} ${isLeader ? 'king-leader' : ''}`}
+                >
                   <div className="cand-top">
                     <div className="cand-avatar">{cand.emoji}</div>
                     <div className="cand-info">
                       <div className="cand-name-row">
-                        <h4>{cand.name}</h4>
+                        <h4>
+                          {cand.name} {isLeader && <span title="Current King Leader">👑</span>}
+                        </h4>
                         <span className="cand-badge">{cand.badge}</span>
                       </div>
                       <p className="cand-tagline">{cand.tagline}</p>
+                      {isFunSection && Number(cand.superVotes || 0) > 0 && (
+                        <div className="super-count-tag">
+                          <Crown size={11} /> {cand.superVotes} Super-Votes Received
+                        </div>
+                      )}
                     </div>
                   </div>
 
@@ -445,7 +550,9 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                         <div className="progress-fill" style={{ width: `${pct}%` }} />
                       </div>
                       <div className="cand-stats-row">
-                        <span>{cand.votes} votes</span>
+                        <span>
+                          {cand.votes} {isFunSection ? 'points' : 'votes'}
+                        </span>
                         <strong>{pct}%</strong>
                       </div>
                     </div>
@@ -455,13 +562,114 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                     candidateName={cand.name}
                     disabled={activeElection.hasVoted || !activeElection.isOpen}
                     isVotedFor={isVotedFor}
+                    label={isFunSection ? 'Hold 1s Free Cheer Vote 🔒' : 'Hold 1s to Vote 🔒'}
                     onConfirm={() => handleCastVote(cand.id)}
                   />
+
+                  {isFunSection && activeElection.isOpen && (
+                    <button
+                      type="button"
+                      className="super-vote-btn"
+                      onClick={() => {
+                        setSvUtr('');
+                        setShowSvQr(false);
+                        setSuperVoteTarget(cand);
+                      }}
+                    >
+                      <Crown size={15} />
+                      <span>
+                        {pendingSv
+                          ? `Super-Vote Pending (UTR: ${pendingSv.utr})`
+                          : `Super-Vote Fan Support • ${formatINR(superVoteFee)} (+5 Votes)`}
+                      </span>
+                    </button>
+                  )}
                 </div>
               );
             })}
           </div>
         </section>
+      )}
+
+      {/* ₹10 Super-Vote Modal (Fun Contests) */}
+      {superVoteTarget && activeElection && (
+        <div className="modal-backdrop" onClick={() => setSuperVoteTarget(null)}>
+          <div className="modal-sheet checkout-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>Super-Vote Support ({formatINR(superVoteFee)}) 👑</h3>
+              <button type="button" className="close-x" onClick={() => setSuperVoteTarget(null)}>
+                ✕
+              </button>
+            </div>
+
+            <div className="plus-highlight-box">
+              <Crown size={15} />
+              <span>
+                Aap <b>{superVoteTarget.emoji} {superVoteTarget.name}</b> ko King/Star banane ke liye{' '}
+                <b>{formatINR(superVoteFee)} Super-Vote (+5 Points)</b> bhej rahe hain!
+              </span>
+            </div>
+
+            <div className="upi-pay-box" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
+              <div className="upi-meta">
+                <span className="eyebrow">PAY {formatINR(superVoteFee)} VIA UPI</span>
+                <div className="upi-id-row">
+                  <code>{settings?.merchantUpiId || 'ahirarjun47-8@oksbi'}</code>
+                  <button
+                    type="button"
+                    className="mini-action copy"
+                    onClick={() => {
+                      const upi = settings?.merchantUpiId || 'ahirarjun47-8@oksbi';
+                      if (navigator.clipboard) navigator.clipboard.writeText(upi).catch(() => {});
+                      showToast(`Copied UPI: ${upi}`);
+                    }}
+                  >
+                    <Copy size={13} /> Copy
+                  </button>
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                  <a href={svUpiLink} className="primary-cta compact" style={{ flex: 1 }}>
+                    <ExternalLink size={14} /> Pay {formatINR(superVoteFee)} via UPI
+                  </a>
+                  <button
+                    type="button"
+                    className="mini-action copy"
+                    onClick={() => setShowSvQr((v) => !v)}
+                  >
+                    <QrCode size={14} /> {showSvQr ? 'Hide QR' : 'Show QR'}
+                  </button>
+                </div>
+              </div>
+
+              {showSvQr && (
+                <div className="qr-frame" style={{ alignSelf: 'center', marginTop: 6 }}>
+                  <img
+                    src="/merchant-qr.png"
+                    alt="Arjun GPay UPI QR Code"
+                    className="qr-img"
+                    style={{ width: 170, height: 'auto', borderRadius: 10 }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleSuperVoteSubmit} className="stack-form">
+              <label>
+                <span>{formatINR(superVoteFee)} Payment UTR / Ref ID</span>
+                <input
+                  type="text"
+                  value={svUtr}
+                  onChange={(e) => setSvUtr(e.target.value)}
+                  placeholder="e.g. 435219874512"
+                  required
+                />
+              </label>
+              <button type="submit" className="primary-cta" disabled={svLoading}>
+                {svLoading ? 'Submitting...' : 'Send +5 Super-Vote Boost 👑'}
+              </button>
+            </form>
+          </div>
+        </div>
       )}
 
       {/* Candidate Nomination Form Modal (₹499 Fee) */}
@@ -526,7 +734,6 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                 />
               </label>
 
-              {/* Pay ₹499 via UPI */}
               <div className="upi-pay-box" style={{ flexDirection: 'column', alignItems: 'stretch', marginBottom: 4 }}>
                 <div className="upi-meta">
                   <span className="eyebrow">NOMINATION FEE ({formatINR(candidateFee)})</span>
@@ -589,25 +796,44 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
         </div>
       )}
 
-      {/* Create Election Modal (Admin / Premium+ Host) */}
+      {/* Create Election / Fun Contest Modal */}
       {showCreate && (
         <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
           <div className="modal-sheet checkout-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="modal-head">
-              <h3>Host College / School Election 🗳️</h3>
+              <h3>
+                {createKind === 'fun' ? 'Host Fun King / Star Contest 👑' : 'Host CR / Union Election 🗳️'}
+              </h3>
               <button type="button" className="close-x" onClick={() => setShowCreate(false)}>
                 ✕
               </button>
             </div>
 
+            <div className="auth-subtoggle">
+              <button
+                type="button"
+                className={createKind === 'official' ? 'active' : ''}
+                onClick={() => setCreateKind('official')}
+              >
+                Official Election
+              </button>
+              <button
+                type="button"
+                className={createKind === 'fun' ? 'active' : ''}
+                onClick={() => setCreateKind('fun')}
+              >
+                Fun King Contest ({formatINR(superVoteFee)})
+              </button>
+            </div>
+
             <form onSubmit={handleCreateSubmit} className="stack-form">
               <label>
-                <span>Election Title</span>
+                <span>{createKind === 'fun' ? 'Contest Title' : 'Election Title'}</span>
                 <input
                   type="text"
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. BCA Sem 4 CR Election"
+                  placeholder={createKind === 'fun' ? 'e.g. Who Will Be Campus King?' : 'e.g. BCA Sem 4 CR Election'}
                   required
                 />
               </label>
@@ -623,12 +849,12 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                   />
                 </label>
                 <label>
-                  <span>Post / Position</span>
+                  <span>Title / Post</span>
                   <input
                     type="text"
                     value={position}
                     onChange={(e) => setPosition(e.target.value)}
-                    placeholder="CR / Head Boy"
+                    placeholder={createKind === 'fun' ? 'Campus King' : 'CR / President'}
                     required
                   />
                 </label>
@@ -636,7 +862,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
 
               <div className="section-head" style={{ marginTop: 4 }}>
                 <span className="eyebrow" style={{ margin: 0 }}>
-                  INITIAL CANDIDATES ({candidates.length})
+                  CONTENDERS ({candidates.length})
                 </span>
                 <button
                   type="button"
@@ -653,7 +879,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                     ])
                   }
                 >
-                  <Plus size={13} /> Add Candidate
+                  <Plus size={13} /> Add
                 </button>
               </div>
 
@@ -668,7 +894,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                         next[idx].name = e.target.value;
                         setCandidates(next);
                       }}
-                      placeholder={`Candidate ${idx + 1} Name`}
+                      placeholder={`Contender ${idx + 1} Name`}
                       required
                     />
                     <input
@@ -679,7 +905,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                         next[idx].badge = e.target.value;
                         setCandidates(next);
                       }}
-                      placeholder="Class / Party"
+                      placeholder="Class / Tag"
                     />
                   </div>
                   <input
@@ -690,13 +916,13 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                       next[idx].tagline = e.target.value;
                       setCandidates(next);
                     }}
-                    placeholder="Promise / Slogan (optional)"
+                    placeholder="Bio / Slogan (optional)"
                   />
                 </div>
               ))}
 
               <button type="submit" className="primary-cta">
-                Launch Live Election 🚀
+                Launch Now 🚀
               </button>
             </form>
           </div>

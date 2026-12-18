@@ -193,14 +193,61 @@ async function handleApi(req, res, pathname) {
     });
   }
 
-  // Elections: List all elections + user's own nominations
+  // Elections: List all elections + user's own nominations & super-votes
   if (req.method === 'GET' && pathname === '/api/elections') {
     const user = getAuthUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Login required' });
     const deviceId = getDeviceId(req);
     const elections = (db.elections || []).map((e) => sanitizeElectionForUser(e, user.id, deviceId));
     const myNominations = (db.nominations || []).filter((n) => n.userId === user.id);
-    return sendJson(res, 200, { elections, myNominations });
+    const mySuperVotes = (db.superVotes || []).filter((sv) => sv.userId === user.id);
+    return sendJson(res, 200, { elections, myNominations, mySuperVotes });
+  }
+
+  // Fun Contests: Submit ₹10 Super-Vote / Fan Support (+5 Points once approved)
+  const svMatch = pathname.match(/^\/api\/elections\/([^/]+)\/super-vote$/);
+  if (req.method === 'POST' && svMatch) {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Super Vote ke liye login zaroori hai.' });
+
+    const election = (db.elections || []).find((e) => e.id === svMatch[1]);
+    if (!election) return sendJson(res, 404, { error: 'Contest not found' });
+    if ((election.kind || 'official') !== 'fun') {
+      return sendJson(res, 400, { error: 'Super Vote sirf Fun Contests mein allowed hai!' });
+    }
+    if (!election.isOpen) return sendJson(res, 400, { error: 'Ye contest close ho chuka hai.' });
+
+    const body = await readBody(req);
+    const candidateId = String(body.candidateId || '');
+    const utr = String(body.utr || '').trim();
+    const amount = db.settings.superVotePrice || 10;
+
+    const candidate = (election.candidates || []).find((c) => c.id === candidateId);
+    if (!candidate) return sendJson(res, 404, { error: 'Contender not found' });
+    if (utr.length < 6) {
+      return sendJson(res, 400, { error: `₹${amount} UPI payment ka valid UTR / Ref ID daalein.` });
+    }
+
+    db.superVotes = db.superVotes || [];
+    const superVote = {
+      id: `sv-${Date.now()}`,
+      electionId: election.id,
+      electionTitle: election.title,
+      candidateId: candidate.id,
+      candidateName: candidate.name,
+      userId: user.id,
+      userName: user.name,
+      userEmail: user.email,
+      amount,
+      boostVotes: 5,
+      utr,
+      paidToUpi: db.settings.merchantUpiId,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    db.superVotes.unshift(superVote);
+    writeDb(db);
+    return sendJson(res, 201, { superVote });
   }
 
   // Elections: Submit Candidate Nomination Form (₹499 Fee)
@@ -273,6 +320,7 @@ async function handleApi(req, res, pathname) {
 
     const body = await readBody(req);
     const title = String(body.title || '').trim();
+    const kind = body.kind === 'fun' ? 'fun' : 'official';
     const orgName = String(body.orgName || '').trim();
     const position = String(body.position || '').trim();
     const rawCandidates = Array.isArray(body.candidates) ? body.candidates : [];
@@ -285,11 +333,12 @@ async function handleApi(req, res, pathname) {
         tagline: String(c.tagline || 'Vote for positive campus change!').trim(),
         emoji: String(c.emoji || '🎓').trim(),
         votes: 0,
+        superVotes: 0,
       }))
       .filter((c) => c.name.length > 0);
 
     if (!title || candidates.length < 2) {
-      return sendJson(res, 400, { error: 'Election title aur kam se kam 2 candidates daalein.' });
+      return sendJson(res, 400, { error: 'Title aur kam se kam 2 contenders daalein.' });
     }
 
     let joinCode = generateJoinCode();
@@ -299,6 +348,7 @@ async function handleApi(req, res, pathname) {
 
     const election = {
       id: `elec-${Date.now()}`,
+      kind,
       joinCode,
       title,
       orgName: orgName || 'Campus Election',
@@ -399,12 +449,16 @@ async function handleApi(req, res, pathname) {
     const nominationRev = (db.nominations || [])
       .filter((n) => n.status === 'approved')
       .reduce((sum, n) => sum + Number(n.amount || 0), 0);
+    const superVoteRev = (db.superVotes || [])
+      .filter((sv) => sv.status === 'approved')
+      .reduce((sum, sv) => sum + Number(sv.amount || 0), 0);
 
     return sendJson(res, 200, {
       settings: db.settings,
       customers,
       payments: db.payments,
       nominations: db.nominations || [],
+      superVotes: db.superVotes || [],
       electionsCount: (db.elections || []).length,
       stats: {
         totalCustomers: customers.length,
@@ -412,10 +466,38 @@ async function handleApi(req, res, pathname) {
         proPlusCustomers: customers.filter((c) => c.isProPlus).length,
         pendingPayments:
           db.payments.filter((p) => p.status === 'pending').length +
-          (db.nominations || []).filter((n) => n.status === 'pending').length,
-        totalRevenue: paymentRev + nominationRev,
+          (db.nominations || []).filter((n) => n.status === 'pending').length +
+          (db.superVotes || []).filter((sv) => sv.status === 'pending').length,
+        totalRevenue: paymentRev + nominationRev + superVoteRev,
       },
     });
+  }
+
+  // Admin: Approve / Reject ₹10 Super-Vote Fan Support
+  const adminSvMatch = pathname.match(/^\/api\/admin\/super-votes\/([^/]+)$/);
+  if (req.method === 'POST' && adminSvMatch) {
+    const user = getAuthUser(req, db);
+    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+
+    const sv = (db.superVotes || []).find((s) => s.id === adminSvMatch[1]);
+    if (!sv) return sendJson(res, 404, { error: 'Super vote not found' });
+
+    const body = await readBody(req);
+    const action = body.action === 'approve' ? 'approved' : 'rejected';
+    sv.status = action;
+    sv.reviewedAt = new Date().toISOString();
+
+    if (action === 'approved') {
+      const election = (db.elections || []).find((e) => e.id === sv.electionId);
+      const cand = election?.candidates?.find((c) => c.id === sv.candidateId);
+      if (cand) {
+        cand.votes = Number(cand.votes || 0) + Number(sv.boostVotes || 5);
+        cand.superVotes = Number(cand.superVotes || 0) + 1;
+      }
+    }
+
+    writeDb(db);
+    return sendJson(res, 200, { superVote: sv });
   }
 
   // Admin: Approve / Reject Candidate Nomination (₹499)
@@ -466,6 +548,7 @@ async function handleApi(req, res, pathname) {
     const proPriceMonthly = Math.max(1, Number(body.proPriceMonthly) || db.settings.proPriceMonthly);
     const proPriceQuarterly = Math.max(1, Number(body.proPriceQuarterly) || db.settings.proPriceQuarterly);
     const proPlusPrice = Math.max(1, Number(body.proPlusPrice) || db.settings.proPlusPrice || 499);
+    const superVotePrice = Math.max(1, Number(body.superVotePrice) || db.settings.superVotePrice || 10);
 
     if (!merchantUpiId.includes('@')) {
       return sendJson(res, 400, { error: 'Valid UPI ID daalein (jaise name@okicici ya number@ybl)' });
@@ -477,6 +560,7 @@ async function handleApi(req, res, pathname) {
       proPriceMonthly,
       proPriceQuarterly,
       proPlusPrice,
+      superVotePrice,
     };
     writeDb(db);
     return sendJson(res, 200, { settings: db.settings });

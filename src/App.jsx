@@ -45,6 +45,7 @@ export default function App() {
     proPriceMonthly: 29,
     proPriceQuarterly: 79,
     proPlusPrice: 499,
+    superVotePrice: 10,
   });
 
   // Persist user data only when authenticated

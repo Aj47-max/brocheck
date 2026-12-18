@@ -47,6 +47,7 @@ async function sha256Hex(text) {
 function createDefaultLocalElection() {
   return {
     id: 'elec-campus-demo',
+    kind: 'official',
     joinCode: 'CAMPUS1',
     title: 'College Tech Fest & CR Election',
     orgName: 'National Campus Demo',
@@ -87,10 +88,67 @@ function createDefaultLocalElection() {
   };
 }
 
+function createDefaultFunContest() {
+  return {
+    id: 'fun-campus-king',
+    kind: 'fun',
+    joinCode: 'KING26',
+    title: 'Who Will Be Campus King? 👑',
+    orgName: 'Campus Fun Battle',
+    position: 'Campus King 2026',
+    createdById: 'usr-admin-1',
+    createdByName: 'Arjun Gojiya',
+    isOpen: true,
+    createdAt: new Date().toISOString(),
+    votedUserIds: [],
+    votedDeviceIds: [],
+    receiptsByUser: {},
+    candidates: [
+      {
+        id: 'king-1',
+        name: 'Aryan Verma',
+        badge: 'Mr. Vibe • TY BBA',
+        tagline: 'Full swag, fest hype & hostel legend!',
+        emoji: '👑',
+        votes: 22,
+        superVotes: 3,
+      },
+      {
+        id: 'king-2',
+        name: 'Siddharth Rao',
+        badge: 'DJ & Gamer • SY BCA',
+        tagline: 'BGMI champion + campus night DJ!',
+        emoji: '🎧',
+        votes: 19,
+        superVotes: 2,
+      },
+      {
+        id: 'king-3',
+        name: 'Zoya Khan',
+        badge: 'Stage Queen • TY BA',
+        tagline: 'Best host, fashion icon & drama club lead!',
+        emoji: '✨',
+        votes: 25,
+        superVotes: 4,
+      },
+    ],
+  };
+}
+
 function loadLocalDb() {
   try {
     const raw = localStorage.getItem(LOCAL_DB_KEY);
-    if (raw) return JSON.parse(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (!parsed.settings?.superVotePrice) {
+        parsed.settings = { ...(parsed.settings || {}), superVotePrice: 10 };
+      }
+      if (!Array.isArray(parsed.superVotes)) parsed.superVotes = [];
+      if (!parsed.elections?.some((e) => e.kind === 'fun')) {
+        parsed.elections = [...(parsed.elections || []), createDefaultFunContest()];
+      }
+      return parsed;
+    }
   } catch {
     // ignore
   }
@@ -101,6 +159,7 @@ function loadLocalDb() {
       proPriceMonthly: 29,
       proPriceQuarterly: 79,
       proPlusPrice: 499,
+      superVotePrice: 10,
     },
     users: [
       {
@@ -129,7 +188,8 @@ function loadLocalDb() {
     ],
     payments: [],
     nominations: [],
-    elections: [createDefaultLocalElection()],
+    superVotes: [],
+    elections: [createDefaultLocalElection(), createDefaultFunContest()],
   };
   localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(initial));
   return initial;
@@ -158,6 +218,7 @@ function sanitizeElection(election, userId, deviceId) {
   const totalVotes = (election.candidates || []).reduce((s, c) => s + Number(c.votes || 0), 0);
   return {
     id: election.id,
+    kind: election.kind || 'official',
     joinCode: election.joinCode,
     title: election.title,
     orgName: election.orgName,
@@ -284,7 +345,43 @@ async function localRequest(path, options = {}) {
     return {
       elections: (db.elections || []).map((e) => sanitizeElection(e, user.id, deviceId)),
       myNominations: (db.nominations || []).filter((n) => n.userId === user.id),
+      mySuperVotes: (db.superVotes || []).filter((sv) => sv.userId === user.id),
     };
+  }
+
+  const svMatch = path.match(/^\/api\/elections\/([^/]+)\/super-vote$/);
+  if (svMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Super Vote ke liye login zaroori hai.');
+    const elec = (db.elections || []).find((e) => e.id === svMatch[1]);
+    if (!elec) throw new Error('Contest not found');
+    if ((elec.kind || 'official') !== 'fun') throw new Error('Super Vote sirf Fun Contests mein allowed hai!');
+    if (!elec.isOpen) throw new Error('Ye contest close ho chuka hai.');
+    const cand = elec.candidates.find((c) => c.id === body.candidateId);
+    if (!cand) throw new Error('Contender not found');
+    const amount = db.settings.superVotePrice || 10;
+    const utr = String(body.utr || '').trim();
+    if (utr.length < 6) throw new Error(`₹${amount} UPI payment ka valid UTR ID daalein.`);
+    db.superVotes = db.superVotes || [];
+    const superVote = {
+      id: `sv-${Date.now()}`,
+      electionId: elec.id,
+      electionTitle: elec.title,
+      candidateId: cand.id,
+      candidateName: cand.name,
+      userId: user.id,
+      userName: user.name,
+      userEmail: user.email,
+      amount,
+      boostVotes: 5,
+      utr,
+      paidToUpi: db.settings.merchantUpiId,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    db.superVotes.unshift(superVote);
+    saveLocalDb(db);
+    return { superVote };
   }
 
   const nomMatch = path.match(/^\/api\/elections\/([^/]+)\/nominate$/);
@@ -355,6 +452,7 @@ async function localRequest(path, options = {}) {
     const joinCode = 'BC' + Math.random().toString(16).slice(2, 6).toUpperCase();
     const elec = {
       id: `elec-${Date.now()}`,
+      kind: body.kind === 'fun' ? 'fun' : 'official',
       joinCode,
       title: String(body.title).trim(),
       orgName: String(body.orgName || 'Campus Election').trim(),
@@ -426,11 +524,15 @@ async function localRequest(path, options = {}) {
     const nominationRev = (db.nominations || [])
       .filter((n) => n.status === 'approved')
       .reduce((sum, n) => sum + Number(n.amount || 0), 0);
+    const superVoteRev = (db.superVotes || [])
+      .filter((sv) => sv.status === 'approved')
+      .reduce((sum, sv) => sum + Number(sv.amount || 0), 0);
     return {
       settings: db.settings,
       customers,
       payments: db.payments,
       nominations: db.nominations || [],
+      superVotes: db.superVotes || [],
       electionsCount: (db.elections || []).length,
       stats: {
         totalCustomers: customers.length,
@@ -438,10 +540,30 @@ async function localRequest(path, options = {}) {
         proPlusCustomers: customers.filter((c) => c.isProPlus).length,
         pendingPayments:
           db.payments.filter((p) => p.status === 'pending').length +
-          (db.nominations || []).filter((n) => n.status === 'pending').length,
-        totalRevenue: paymentRev + nominationRev,
+          (db.nominations || []).filter((n) => n.status === 'pending').length +
+          (db.superVotes || []).filter((sv) => sv.status === 'pending').length,
+        totalRevenue: paymentRev + nominationRev + superVoteRev,
       },
     };
+  }
+
+  const adminSvMatch = path.match(/^\/api\/admin\/super-votes\/([^/]+)$/);
+  if (adminSvMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user || user.role !== 'admin') throw new Error('Admin access required');
+    const sv = (db.superVotes || []).find((s) => s.id === adminSvMatch[1]);
+    if (!sv) throw new Error('Super vote not found');
+    sv.status = body.action === 'approve' ? 'approved' : 'rejected';
+    if (sv.status === 'approved') {
+      const elec = (db.elections || []).find((e) => e.id === sv.electionId);
+      const cand = elec?.candidates?.find((c) => c.id === sv.candidateId);
+      if (cand) {
+        cand.votes = Number(cand.votes || 0) + Number(sv.boostVotes || 5);
+        cand.superVotes = Number(cand.superVotes || 0) + 1;
+      }
+    }
+    saveLocalDb(db);
+    return { superVote: sv };
   }
 
   const adminNomMatch = path.match(/^\/api\/admin\/nominations\/([^/]+)$/);
@@ -480,6 +602,7 @@ async function localRequest(path, options = {}) {
       proPriceMonthly: Math.max(1, Number(body.proPriceMonthly) || db.settings.proPriceMonthly),
       proPriceQuarterly: Math.max(1, Number(body.proPriceQuarterly) || db.settings.proPriceQuarterly),
       proPlusPrice: Math.max(1, Number(body.proPlusPrice) || db.settings.proPlusPrice || 499),
+      superVotePrice: Math.max(1, Number(body.superVotePrice) || db.settings.superVotePrice || 10),
     };
     saveLocalDb(db);
     return { settings: db.settings };
@@ -563,6 +686,11 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  submitSuperVote: (electionId, payload) =>
+    request(`/api/elections/${electionId}/super-vote`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   castVote: (electionId, candidateId) =>
     request(`/api/elections/${electionId}/vote`, {
       method: 'POST',
@@ -577,6 +705,8 @@ export const api = {
     request(`/api/admin/payments/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
   reviewNomination: (id, action) =>
     request(`/api/admin/nominations/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
+  reviewSuperVote: (id, action) =>
+    request(`/api/admin/super-votes/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
   setUserTier: (id, tier) =>
     request(`/api/admin/users/${id}/tier`, { method: 'POST', body: JSON.stringify({ tier }) }),
 };

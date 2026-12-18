@@ -67,6 +67,7 @@ export function verifyToken(token) {
 function createSampleElection() {
   return {
     id: 'elec-campus-demo',
+    kind: 'official',
     joinCode: 'CAMPUS1',
     title: 'College Tech Fest & CR Election',
     orgName: 'National Campus Demo',
@@ -107,6 +108,53 @@ function createSampleElection() {
   };
 }
 
+function createSampleFunContest() {
+  return {
+    id: 'fun-campus-king',
+    kind: 'fun',
+    joinCode: 'KING26',
+    title: 'Who Will Be Campus King? 👑',
+    orgName: 'Campus Fun Battle',
+    position: 'Campus King 2026',
+    createdById: 'usr-admin-1',
+    createdByName: 'Arjun Gojiya',
+    isOpen: true,
+    createdAt: new Date().toISOString(),
+    votedUserIds: [],
+    votedDeviceIds: [],
+    receiptsByUser: {},
+    candidates: [
+      {
+        id: 'king-1',
+        name: 'Aryan Verma',
+        badge: 'Mr. Vibe • TY BBA',
+        tagline: 'Full swag, fest hype & hostel legend!',
+        emoji: '👑',
+        votes: 22,
+        superVotes: 3,
+      },
+      {
+        id: 'king-2',
+        name: 'Siddharth Rao',
+        badge: 'DJ & Gamer • SY BCA',
+        tagline: 'BGMI champion + campus night DJ!',
+        emoji: '🎧',
+        votes: 19,
+        superVotes: 2,
+      },
+      {
+        id: 'king-3',
+        name: 'Zoya Khan',
+        badge: 'Stage Queen • TY BA',
+        tagline: 'Best host, fashion icon & drama club lead!',
+        emoji: '✨',
+        votes: 25,
+        superVotes: 4,
+      },
+    ],
+  };
+}
+
 function createInitialDb() {
   return {
     settings: {
@@ -115,6 +163,7 @@ function createInitialDb() {
       proPriceMonthly: 29,
       proPriceQuarterly: 79,
       proPlusPrice: 499,
+      superVotePrice: 10,
     },
     users: [
       {
@@ -142,7 +191,8 @@ function createInitialDb() {
     ],
     payments: [],
     nominations: [],
-    elections: [createSampleElection()],
+    superVotes: [],
+    elections: [createSampleElection(), createSampleFunContest()],
   };
 }
 
@@ -160,12 +210,23 @@ export function readDb() {
     db.settings.proPlusPrice = 499;
     dirty = true;
   }
+  if (!db.settings.superVotePrice) {
+    db.settings.superVotePrice = 10;
+    dirty = true;
+  }
   if (!Array.isArray(db.nominations)) {
     db.nominations = [];
     dirty = true;
   }
+  if (!Array.isArray(db.superVotes)) {
+    db.superVotes = [];
+    dirty = true;
+  }
   if (!Array.isArray(db.elections) || db.elections.length === 0) {
-    db.elections = [createSampleElection()];
+    db.elections = [createSampleElection(), createSampleFunContest()];
+    dirty = true;
+  } else if (!db.elections.some((e) => e.kind === 'fun')) {
+    db.elections.push(createSampleFunContest());
     dirty = true;
   }
 
@@ -213,6 +274,7 @@ export function sanitizeElectionForUser(election, userId, deviceId) {
 
   return {
     id: election.id,
+    kind: election.kind || 'official',
     joinCode: election.joinCode,
     title: election.title,
     orgName: election.orgName,
