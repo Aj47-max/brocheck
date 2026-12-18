@@ -18,6 +18,7 @@ import {
   Flame,
   Download,
   Trophy,
+  Image,
 } from 'lucide-react';
 import { api } from '../data/api';
 import { buildUpiLink, formatINR } from '../data/storage';
@@ -204,6 +205,109 @@ function downloadWinnerStoryCard(election, showToast) {
   link.href = canvas.toDataURL('image/png');
   link.click();
   showToast('🏆 Winner Story Card downloaded! Share on Status 🚀');
+}
+
+function downloadCampaignPoster({ election, candidate, isFun }, showToast) {
+  const canvas = document.createElement('canvas');
+  canvas.width = 900;
+  canvas.height = 1200;
+  const ctx = canvas.getContext('2d');
+
+  // Background gradient
+  const grad = ctx.createLinearGradient(0, 0, 900, 1200);
+  if (isFun) {
+    grad.addColorStop(0, '#1F1635');
+    grad.addColorStop(0.5, '#090C14');
+    grad.addColorStop(1, '#2B1F0E');
+  } else {
+    grad.addColorStop(0, '#121A2E');
+    grad.addColorStop(0.5, '#07090E');
+    grad.addColorStop(1, '#1A1130');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 900, 1200);
+
+  // Glow orbs
+  ctx.fillStyle = isFun ? 'rgba(251, 191, 36, 0.18)' : 'rgba(200, 255, 61, 0.15)';
+  ctx.beginPath();
+  ctx.arc(450, 380, 290, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = 'rgba(139, 92, 246, 0.18)';
+  ctx.beginPath();
+  ctx.arc(720, 980, 240, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Top Header
+  ctx.fillStyle = isFun ? '#FDE68A' : '#C8FF3D';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.fillText(isFun ? '👑 SUPPORT ME • CAMPUS KING' : '🗳️ VOTE FOR ME • ELECTION 2026', 72, 108);
+
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = 'bold 28px sans-serif';
+  ctx.fillText(`${election.orgName} • ${election.position}`, 72, 162);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 42px sans-serif';
+  ctx.fillText(election.title.slice(0, 34), 72, 220);
+
+  // Candidate Main Card
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+  ctx.fillRect(72, 275, 756, 470);
+  ctx.strokeStyle = isFun ? 'rgba(251, 191, 36, 0.5)' : 'rgba(200, 255, 61, 0.5)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(72, 275, 756, 470);
+
+  ctx.textAlign = 'center';
+  ctx.font = '112px sans-serif';
+  ctx.fillText(candidate.emoji || '🎓', 450, 415);
+
+  ctx.fillStyle = isFun ? '#FEF08A' : '#C8FF3D';
+  ctx.font = 'bold 60px sans-serif';
+  ctx.fillText(candidate.name, 450, 515);
+
+  ctx.fillStyle = '#DDD6FE';
+  ctx.font = 'bold 30px sans-serif';
+  ctx.fillText(candidate.badge || 'Official Candidate', 450, 572);
+
+  const slogan = (candidate.tagline || 'Vote for positive campus change!').slice(0, 54);
+  ctx.fillStyle = '#E2E8F0';
+  ctx.font = '26px sans-serif';
+  ctx.fillText(`“${slogan}”`, 450, 650);
+
+  // Join Code CTA Box
+  ctx.fillStyle = isFun ? 'rgba(251, 191, 36, 0.14)' : 'rgba(200, 255, 61, 0.14)';
+  ctx.fillRect(72, 795, 756, 210);
+  ctx.strokeStyle = isFun ? '#FBBF24' : '#C8FF3D';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(72, 795, 756, 210);
+
+  ctx.fillStyle = '#CBD5E1';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.fillText('OPEN BROCHECK APP → VOTE TAB', 450, 855);
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = 'bold 54px sans-serif';
+  ctx.fillText(`JOIN CODE: ${election.joinCode}`, 450, 925);
+
+  ctx.fillStyle = isFun ? '#FDE68A' : '#86EFAC';
+  ctx.font = 'bold 24px sans-serif';
+  ctx.fillText(
+    isFun ? 'Free Cheer Vote + Super-Vote Boost Available!' : '1 Mobile = 1 Vote • Voting Closes 7:00 PM',
+    450,
+    975
+  );
+
+  ctx.textAlign = 'left';
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.font = '24px sans-serif';
+  ctx.fillText('Made with BroCheck App • Track Smart, Vote Fair', 72, 1130);
+
+  const link = document.createElement('a');
+  link.download = `brocheck-vote-${candidate.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.png`;
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+  showToast(`🎨 "Vote For ${candidate.name}" poster downloaded! Share on Story 🚀`);
 }
 
 export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
@@ -625,21 +729,46 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
             </div>
 
             {!isFunSection && activeNom && (
-              <div className="vote-receipt-banner" style={{ marginTop: 10 }}>
-                {activeNom.status === 'approved' ? (
-                  <>
-                    <CheckCircle2 size={15} />
-                    <span>Aapka Candidate Form approved hai — aap ballot par live ho! 🎉</span>
-                  </>
-                ) : activeNom.status === 'rejected' ? (
-                  <span>Aapka nomination reject hua (UTR: {activeNom.utr})</span>
-                ) : (
-                  <>
-                    <Clock size={15} />
-                    <span>
-                      Candidate Form ({formatINR(activeNom.amount)}) pending approval • UTR: <b>{activeNom.utr}</b>
-                    </span>
-                  </>
+              <div className="vote-receipt-banner" style={{ marginTop: 10, justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  {activeNom.status === 'approved' ? (
+                    <>
+                      <CheckCircle2 size={15} />
+                      <span>Aapka Candidate Form approved hai — aap ballot par live ho! 🎉</span>
+                    </>
+                  ) : activeNom.status === 'rejected' ? (
+                    <span>Aapka nomination reject hua (UTR: {activeNom.utr})</span>
+                  ) : (
+                    <>
+                      <Clock size={15} />
+                      <span>
+                        Candidate Form ({formatINR(activeNom.amount)}) pending • UTR: <b>{activeNom.utr}</b>
+                      </span>
+                    </>
+                  )}
+                </div>
+                {activeNom.status !== 'rejected' && (
+                  <button
+                    type="button"
+                    className="poster-mini-btn"
+                    onClick={() =>
+                      downloadCampaignPoster(
+                        {
+                          election: activeElection,
+                          candidate: {
+                            name: activeNom.candidateName,
+                            badge: activeNom.badge,
+                            tagline: activeNom.tagline,
+                            emoji: activeNom.emoji,
+                          },
+                          isFun: false,
+                        },
+                        showToast
+                      )
+                    }
+                  >
+                    <Image size={13} /> My Vote Poster
+                  </button>
                 )}
               </div>
             )}
@@ -737,6 +866,22 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                       </span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    className="poster-card-btn"
+                    onClick={() =>
+                      downloadCampaignPoster(
+                        { election: activeElection, candidate: cand, isFun: isFunSection },
+                        showToast
+                      )
+                    }
+                  >
+                    <Image size={13} />
+                    <span>
+                      {isFunSection ? `Download "Support ${cand.name}" Poster` : `Download "Vote For ${cand.name}" Poster`}
+                    </span>
+                  </button>
                 </div>
               );
             })}
