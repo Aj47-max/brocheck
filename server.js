@@ -17,6 +17,7 @@ import {
   generateReferralCode,
 } from './server/store.js';
 import { sendOtpEmail } from './server/mailer.js';
+import { testRupeoConnection, createRupeoOrder, checkRupeoOrder } from './server/rupeo.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DIST_DIR = path.join(__dirname, 'dist');
@@ -258,8 +259,206 @@ async function handleApi(req, res, pathname) {
 
   // Public config (Merchant UPI + Pro & Premium+ pricing, never exposes SMTP/API secrets)
   if (req.method === 'GET' && pathname === '/api/config') {
-    const { mail, autoVerify, ...publicSettings } = db.settings || {};
-    return sendJson(res, 200, { settings: publicSettings });
+    const { mail, autoVerify, rupeo, ...publicSettings } = db.settings || {};
+    const rupeoEnabled = Boolean(rupeo?.enabled && rupeo?.baseUrl && rupeo?.apiKey && rupeo?.apiSecret);
+    return sendJson(res, 200, { settings: { ...publicSettings, rupeoEnabled } });
+  }
+
+  // Rupeo Gateway: Create Live Order (Subscription, Candidate Nomination, or Super-Vote)
+  if (req.method === 'POST' && pathname === '/api/rupeo/create-order') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const rupeo = db.settings?.rupeo;
+    if (!rupeo?.enabled || !rupeo?.baseUrl || !rupeo?.apiKey || !rupeo?.apiSecret) {
+      return sendJson(res, 400, { error: 'Rupeo Gateway abhi Admin panel mein link nahi hai.' });
+    }
+
+    const body = await readBody(req);
+    const kind = body.kind || 'subscription';
+    const clientOrderId = `BC_${Date.now()}`;
+    let amount = db.settings.proPriceMonthly || 29;
+    let note = 'BroCheck Pro';
+    let localRecord = null;
+
+    if (kind === 'subscription') {
+      const plan =
+        body.plan === 'pro_plus' ? 'pro_plus' : body.plan === 'quarterly' ? 'quarterly' : 'monthly';
+      amount =
+        plan === 'pro_plus'
+          ? db.settings.proPlusPrice || 499
+          : plan === 'quarterly'
+            ? db.settings.proPriceQuarterly
+            : db.settings.proPriceMonthly;
+      note = `BroCheck ${plan}`;
+      localRecord = {
+        id: `pay-${Date.now()}`,
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        plan,
+        amount,
+        utr: clientOrderId,
+        rupeoOrderId: '',
+        paidToUpi: db.settings.merchantUpiId,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+    } else if (kind === 'nomination') {
+      const election = (db.elections || []).find((e) => e.id === body.electionId);
+      if (!election || !election.isOpen) return sendJson(res, 400, { error: 'Election available nahi hai.' });
+      amount = db.settings.proPlusPrice || 499;
+      note = `Candidate ${election.joinCode}`;
+      localRecord = {
+        id: `nom-${Date.now()}`,
+        electionId: election.id,
+        electionTitle: election.title,
+        userId: user.id,
+        userEmail: user.email,
+        candidateName: String(body.name || user.name).trim(),
+        badge: String(body.badge || 'Candidate').trim(),
+        tagline: String(body.tagline || 'Vote for positive campus change!').trim(),
+        emoji: String(body.emoji || '🎓').trim(),
+        amount,
+        utr: clientOrderId,
+        rupeoOrderId: '',
+        paidToUpi: db.settings.merchantUpiId,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+    } else if (kind === 'super_vote') {
+      const election = (db.elections || []).find((e) => e.id === body.electionId);
+      const cand = election?.candidates?.find((c) => c.id === body.candidateId);
+      if (!election || !cand || !election.isOpen) {
+        return sendJson(res, 400, { error: 'Contest ya contender available nahi hai.' });
+      }
+      amount = db.settings.superVotePrice || 10;
+      note = `SuperVote ${cand.name.slice(0, 15)}`;
+      localRecord = {
+        id: `sv-${Date.now()}`,
+        electionId: election.id,
+        electionTitle: election.title,
+        candidateId: cand.id,
+        candidateName: cand.name,
+        userId: user.id,
+        userName: user.name,
+        userEmail: user.email,
+        amount,
+        boostVotes: 5,
+        utr: clientOrderId,
+        rupeoOrderId: '',
+        paidToUpi: db.settings.merchantUpiId,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+    }
+
+    const order = await createRupeoOrder(rupeo, {
+      amount,
+      client_order_id: clientOrderId,
+      customer_name: user.name,
+      customer_email: user.email,
+      note: note.slice(0, 50),
+    });
+
+    localRecord.rupeoOrderId = order.order_id || clientOrderId;
+    if (order.utr) localRecord.utr = order.utr;
+
+    if (kind === 'subscription') {
+      db.payments.unshift(localRecord);
+    } else if (kind === 'nomination') {
+      db.nominations = db.nominations || [];
+      db.nominations.unshift(localRecord);
+    } else if (kind === 'super_vote') {
+      db.superVotes = db.superVotes || [];
+      db.superVotes.unshift(localRecord);
+    }
+    writeDb(db);
+
+    return sendJson(res, 201, {
+      kind,
+      recordId: localRecord.id,
+      order,
+    });
+  }
+
+  // Rupeo Gateway: Check Order Status & Auto-Unlock on 'paid'
+  if (req.method === 'POST' && pathname === '/api/rupeo/check-order') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const rupeo = db.settings?.rupeo;
+    if (!rupeo?.enabled) return sendJson(res, 400, { error: 'Rupeo not enabled' });
+
+    const body = await readBody(req);
+    const orderId = String(body.orderId || '');
+    const order = await checkRupeoOrder(rupeo, orderId);
+
+    const status = String(order.status || '').toLowerCase();
+    let unlocked = false;
+    if (status === 'paid' || status === 'success' || status === 'completed') {
+      const pay = (db.payments || []).find((p) => p.rupeoOrderId === order.order_id || p.id === body.recordId);
+      if (pay && pay.status !== 'approved') {
+        pay.status = 'approved';
+        pay.utr = order.utr || pay.utr;
+        pay.autoVerified = true;
+        pay.reviewedAt = new Date().toISOString();
+        const target = db.users.find((u) => u.id === pay.userId);
+        if (target) {
+          target.isPro = true;
+          if (pay.plan === 'pro_plus') {
+            target.isProPlus = true;
+            target.tier = 'pro_plus';
+          } else if (target.tier !== 'pro_plus') {
+            target.tier = 'pro';
+          }
+        }
+        unlocked = true;
+      }
+
+      const nom = (db.nominations || []).find((n) => n.rupeoOrderId === order.order_id || n.id === body.recordId);
+      if (nom && nom.status !== 'approved') {
+        nom.status = 'approved';
+        nom.utr = order.utr || nom.utr;
+        nom.autoVerified = true;
+        nom.reviewedAt = new Date().toISOString();
+        const elec = (db.elections || []).find((e) => e.id === nom.electionId);
+        if (elec && !elec.candidates.some((c) => c.nominationId === nom.id)) {
+          elec.candidates.push({
+            id: `cand-${Date.now()}`,
+            nominationId: nom.id,
+            name: nom.candidateName,
+            badge: nom.badge,
+            tagline: nom.tagline,
+            emoji: nom.emoji || '🎓',
+            votes: 0,
+          });
+        }
+        unlocked = true;
+      }
+
+      const sv = (db.superVotes || []).find((s) => s.rupeoOrderId === order.order_id || s.id === body.recordId);
+      if (sv && sv.status !== 'approved') {
+        sv.status = 'approved';
+        sv.utr = order.utr || sv.utr;
+        sv.autoVerified = true;
+        sv.reviewedAt = new Date().toISOString();
+        const elec = (db.elections || []).find((e) => e.id === sv.electionId);
+        const cand = elec?.candidates?.find((c) => c.id === sv.candidateId);
+        if (cand) {
+          cand.votes = Number(cand.votes || 0) + Number(sv.boostVotes || 5);
+          cand.superVotes = Number(cand.superVotes || 0) + 1;
+        }
+        unlocked = true;
+      }
+      if (unlocked) writeDb(db);
+    }
+
+    const freshUser = db.users.find((u) => u.id === user.id);
+    return sendJson(res, 200, {
+      order,
+      paid: status === 'paid' || status === 'success' || status === 'completed',
+      unlocked,
+      user: sanitizeUser(freshUser),
+    });
   }
 
   // Register Customer (supports optional referralCode)
@@ -805,7 +1004,7 @@ async function handleApi(req, res, pathname) {
       .filter((sv) => sv.status === 'approved')
       .reduce((sum, sv) => sum + Number(sv.amount || 0), 0);
 
-    const { mail, autoVerify, ...publicSettings } = db.settings || {};
+    const { mail, autoVerify, rupeo, ...publicSettings } = db.settings || {};
     const maskedMail = {
       smtpHost: mail?.smtpHost || '',
       smtpPort: mail?.smtpPort || 465,
@@ -814,9 +1013,20 @@ async function handleApi(req, res, pathname) {
       fromEmail: mail?.fromEmail || '',
       resendApiKey: mail?.resendApiKey ? '••••••••' : '',
     };
+    const maskedRupeo = {
+      enabled: Boolean(rupeo?.enabled),
+      baseUrl: rupeo?.baseUrl || 'https://rupeo.onrender.com',
+      apiKey: rupeo?.apiKey || '',
+      apiSecret: rupeo?.apiSecret ? '••••••••' : '',
+    };
 
     return sendJson(res, 200, {
-      settings: { ...publicSettings, mail: maskedMail, autoVerify: autoVerify || {} },
+      settings: {
+        ...publicSettings,
+        mail: maskedMail,
+        autoVerify: autoVerify || {},
+        rupeo: maskedRupeo,
+      },
       autoVerifyLogs: db.autoVerifyLogs || [],
       customers,
       payments: db.payments,
@@ -942,10 +1152,42 @@ async function handleApi(req, res, pathname) {
                 : String(body.mail.resendApiKey || '').trim(),
           }
         : db.settings?.mail || {},
+      rupeo: body.rupeo
+        ? {
+            enabled: Boolean(body.rupeo.enabled),
+            baseUrl: String(body.rupeo.baseUrl || '').trim().replace(/\/+$/, ''),
+            apiKey: String(body.rupeo.apiKey || '').trim(),
+            apiSecret:
+              body.rupeo.apiSecret === '••••••••'
+                ? db.settings?.rupeo?.apiSecret || ''
+                : String(body.rupeo.apiSecret || '').trim(),
+          }
+        : db.settings?.rupeo || {},
     };
     writeDb(db);
-    const { mail, autoVerify, ...publicSettings } = db.settings;
-    return sendJson(res, 200, { settings: publicSettings });
+    const { mail, autoVerify, rupeo, ...publicSettings } = db.settings;
+    const rupeoEnabled = Boolean(rupeo?.enabled && rupeo?.baseUrl && rupeo?.apiKey && rupeo?.apiSecret);
+    return sendJson(res, 200, { settings: { ...publicSettings, rupeoEnabled } });
+  }
+
+  // Admin: Test Rupeo Gateway Connection
+  if (req.method === 'POST' && pathname === '/api/admin/test-rupeo') {
+    const user = getAuthUser(req, db);
+    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+    const body = await readBody(req);
+    const cfg = {
+      baseUrl: String(body.baseUrl || db.settings?.rupeo?.baseUrl || '').trim(),
+      apiKey: String(body.apiKey || db.settings?.rupeo?.apiKey || '').trim(),
+      apiSecret:
+        !body.apiSecret || body.apiSecret === '••••••••'
+          ? db.settings?.rupeo?.apiSecret || ''
+          : String(body.apiSecret).trim(),
+    };
+    const resRupeo = await testRupeoConnection(cfg);
+    return sendJson(res, 200, {
+      message: `Connected to Rupeo! ${resRupeo.accountsCount} UPI account(s) active ✅`,
+      accounts: resRupeo.accounts,
+    });
   }
 
   // Admin: Simulate Auto-Verify Notification Test

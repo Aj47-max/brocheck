@@ -498,6 +498,7 @@ export default function App() {
           onClose={() => setShowCheckout(false)}
           onRequireAuth={() => setShowCheckout(false)}
           onPaymentSubmitted={() => {}}
+          onUserUpdated={(updated) => setAuthUser(updated)}
           showToast={showToast}
         />
       )}

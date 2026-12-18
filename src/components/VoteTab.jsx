@@ -337,6 +337,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [svUtr, setSvUtr] = useState('');
   const [showSvQr, setShowSvQr] = useState(false);
   const [svLoading, setSvLoading] = useState(false);
+  const [rupeoVoteOrder, setRupeoVoteOrder] = useState(null);
 
   // Create Election / Contest Form
   const [createKind, setCreateKind] = useState('official');
@@ -550,6 +551,39 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
       showToast(err.message);
     } finally {
       setSvLoading(false);
+    }
+  }
+
+  async function handleRupeoQuickPay(kind, extra = {}) {
+    try {
+      const res = await api.createRupeoOrder({ kind, ...extra });
+      setRupeoVoteOrder({ kind, recordId: res.recordId, order: res.order });
+      const url = res.order?.upi_intent || res.order?.payment_url;
+      if (url) window.open(url, '_blank', 'noreferrer');
+      showToast('Rupeo order ready! Pay karke "Verify Rupeo Payment" dabayein ⚡');
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleRupeoQuickVerify() {
+    if (!rupeoVoteOrder?.order?.order_id) return;
+    try {
+      const res = await api.checkRupeoOrder({
+        orderId: rupeoVoteOrder.order.order_id,
+        recordId: rupeoVoteOrder.recordId,
+      });
+      if (res.paid) {
+        setRupeoVoteOrder(null);
+        setShowNominate(false);
+        setSuperVoteTarget(null);
+        loadElections();
+        showToast('🎉 Rupeo Payment Verified! Ballot updated automatically');
+      } else {
+        showToast(`Status: ${res.order?.status || 'pending'} • Pay karne ke baad check karein`);
+      }
+    } catch (err) {
+      showToast(err.message);
     }
   }
 
@@ -930,6 +964,29 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
               </span>
             </div>
 
+            {settings?.rupeoEnabled && (
+              <div className="plus-highlight-box" style={{ flexDirection: 'column', gap: 6 }}>
+                {!rupeoVoteOrder || rupeoVoteOrder.kind !== 'super_vote' ? (
+                  <button
+                    type="button"
+                    className="primary-cta"
+                    onClick={() =>
+                      handleRupeoQuickPay('super_vote', {
+                        electionId: activeElection.id,
+                        candidateId: superVoteTarget.id,
+                      })
+                    }
+                  >
+                    ⚡ Instant Pay {formatINR(superVoteFee)} via Rupeo (Auto-Verify)
+                  </button>
+                ) : (
+                  <button type="button" className="primary-cta" onClick={handleRupeoQuickVerify}>
+                    🔄 Verify Rupeo Payment ({rupeoVoteOrder.order.order_id})
+                  </button>
+                )}
+              </div>
+            )}
+
             <div className="upi-pay-box" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
               <div className="upi-meta">
                 <span className="eyebrow">PAY {formatINR(superVoteFee)} VIA UPI</span>
@@ -1111,6 +1168,32 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
               <button type="submit" className="primary-cta" disabled={nomLoading}>
                 {nomLoading ? 'Submitting...' : `Submit Candidate Form (${formatINR(candidateFee)}) 🚀`}
               </button>
+
+              {settings?.rupeoEnabled && (
+                <div className="plus-highlight-box" style={{ flexDirection: 'column', gap: 6, marginTop: 4 }}>
+                  {!rupeoVoteOrder || rupeoVoteOrder.kind !== 'nomination' ? (
+                    <button
+                      type="button"
+                      className="secondary-cta"
+                      onClick={() =>
+                        handleRupeoQuickPay('nomination', {
+                          electionId: activeElection.id,
+                          name: nomName,
+                          badge: nomBadge,
+                          tagline: nomTagline,
+                          emoji: nomEmoji,
+                        })
+                      }
+                    >
+                      ⚡ Or Pay {formatINR(candidateFee)} via Rupeo (Auto-Verify)
+                    </button>
+                  ) : (
+                    <button type="button" className="primary-cta" onClick={handleRupeoQuickVerify}>
+                      🔄 Verify Rupeo Payment ({rupeoVoteOrder.order.order_id})
+                    </button>
+                  )}
+                </div>
+              )}
             </form>
           </div>
         </div>

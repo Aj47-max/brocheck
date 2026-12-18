@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, ExternalLink, CheckCircle2, Clock, Sparkles, QrCode, Vote } from 'lucide-react';
+import { Copy, ExternalLink, CheckCircle2, Clock, Sparkles, QrCode, Vote, Zap, RefreshCw } from 'lucide-react';
 import { api } from '../data/api';
 import { buildUpiLink, formatINR } from '../data/storage';
 
@@ -10,6 +10,7 @@ export function ProCheckoutModal({
   onClose,
   onRequireAuth,
   onPaymentSubmitted,
+  onUserUpdated,
   showToast,
 }) {
   const [plan, setPlan] = useState(initialPlan);
@@ -17,6 +18,8 @@ export function ProCheckoutModal({
   const [utr, setUtr] = useState('');
   const [myPayments, setMyPayments] = useState([]);
   const [submitting, setSubmitting] = useState(false);
+  const [rupeoSession, setRupeoSession] = useState(null); // { recordId, order }
+  const [checkingRupeo, setCheckingRupeo] = useState(false);
   const [error, setError] = useState('');
 
   const amount =
@@ -46,6 +49,51 @@ export function ProCheckoutModal({
       navigator.clipboard.writeText(settings.merchantUpiId).catch(() => {});
     }
     showToast(`Copied UPI: ${settings.merchantUpiId}`);
+  }
+
+  async function handleStartRupeoPay() {
+    if (!user) {
+      onRequireAuth();
+      return;
+    }
+    setError('');
+    setSubmitting(true);
+    try {
+      const res = await api.createRupeoOrder({ kind: 'subscription', plan });
+      setRupeoSession({ recordId: res.recordId, order: res.order });
+      const launchUrl = res.order?.upi_intent || res.order?.payment_url;
+      if (launchUrl) {
+        window.open(launchUrl, '_blank', 'noreferrer');
+      }
+      showToast('Rupeo order created! Pay karein aur status check karein ⚡');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleCheckRupeoStatus() {
+    if (!rupeoSession?.order?.order_id) return;
+    setCheckingRupeo(true);
+    try {
+      const res = await api.checkRupeoOrder({
+        orderId: rupeoSession.order.order_id,
+        recordId: rupeoSession.recordId,
+      });
+      if (res.paid) {
+        if (res.user && onUserUpdated) onUserUpdated(res.user);
+        setRupeoSession(null);
+        showToast('🎉 Rupeo Payment Verified! Plan Unlocked Automatically');
+        onClose();
+      } else {
+        showToast(`Status: ${res.order?.status || 'pending'} • Thodi der baad dubara check karein`);
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setCheckingRupeo(false);
+    }
   }
 
   async function handleSubmitUtr(e) {
@@ -113,6 +161,53 @@ export function ProCheckoutModal({
             <span>
               <b>Premium+ ({formatINR(settings.proPlusPrice || 499)}):</b> School/College Elections host karein, Share Code banayein &amp; 1-Device Anti-Fake Voting + All Pro Perks!
             </span>
+          </div>
+        )}
+
+        {/* Live Rupeo Instant Pay (when linked in Admin) */}
+        {settings.rupeoEnabled && (
+          <div className="plus-highlight-box" style={{ flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Zap size={15} />
+              <b>Rupeo Instant Auto-Verify Active</b>
+            </div>
+            {!rupeoSession ? (
+              <button
+                type="button"
+                className="primary-cta"
+                onClick={handleStartRupeoPay}
+                disabled={submitting}
+              >
+                <Zap size={15} />
+                {submitting ? 'Creating Order...' : `Pay ${formatINR(amount)} via Rupeo (Auto-Verify)`}
+              </button>
+            ) : (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+                <div className="muted-sub">
+                  Order: <b>{rupeoSession.order.order_id}</b>
+                </div>
+                <div className="two-col-inputs">
+                  {(rupeoSession.order.upi_intent || rupeoSession.order.payment_url) && (
+                    <a
+                      href={rupeoSession.order.upi_intent || rupeoSession.order.payment_url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="secondary-cta"
+                    >
+                      <ExternalLink size={14} /> Open UPI
+                    </a>
+                  )}
+                  <button
+                    type="button"
+                    className="primary-cta"
+                    onClick={handleCheckRupeoStatus}
+                    disabled={checkingRupeo}
+                  >
+                    <RefreshCw size={14} /> {checkingRupeo ? 'Checking...' : 'Verify Paid'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         )}
 

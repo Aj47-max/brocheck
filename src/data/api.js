@@ -832,6 +832,10 @@ async function localRequest(path, options = {}) {
     return { user: sanitize(target) };
   }
 
+  if (path === '/api/rupeo/create-order' || path === '/api/rupeo/check-order' || path === '/api/admin/test-rupeo') {
+    throw new Error('Rupeo live gateway link ke liye live Node server URL zaroori hai.');
+  }
+
   throw new Error('Route not found');
 }
 
@@ -900,6 +904,12 @@ export const api = {
     request('/api/admin/test-email', { method: 'POST', body: JSON.stringify({ to }) }),
   testAutoVerify: (payload) =>
     request('/api/admin/test-autoverify', { method: 'POST', body: JSON.stringify(payload) }),
+  testRupeoConnection: (payload) =>
+    request('/api/admin/test-rupeo', { method: 'POST', body: JSON.stringify(payload) }),
+  createRupeoOrder: (payload) =>
+    request('/api/rupeo/create-order', { method: 'POST', body: JSON.stringify(payload) }),
+  checkRupeoOrder: (payload) =>
+    request('/api/rupeo/check-order', { method: 'POST', body: JSON.stringify(payload) }),
   reviewPayment: (id, action) =>
     request(`/api/admin/payments/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
   reviewNomination: (id, action) =>

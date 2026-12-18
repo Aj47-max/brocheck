@@ -241,6 +241,12 @@ function createInitialDb() {
         apiKey: 'bc_key_' + crypto.randomBytes(10).toString('hex'),
         apiSecret: 'bc_sec_' + crypto.randomBytes(18).toString('hex'),
       },
+      rupeo: {
+        enabled: false,
+        baseUrl: 'https://rupeo.onrender.com',
+        apiKey: '',
+        apiSecret: '',
+      },
     },
     users: [
       {
@@ -294,6 +300,15 @@ export function readDb() {
       enabled: true,
       apiKey: 'bc_key_' + crypto.randomBytes(10).toString('hex'),
       apiSecret: 'bc_sec_' + crypto.randomBytes(18).toString('hex'),
+    };
+    dirty = true;
+  }
+  if (!db.settings.rupeo) {
+    db.settings.rupeo = {
+      enabled: false,
+      baseUrl: 'https://rupeo.onrender.com',
+      apiKey: '',
+      apiSecret: '',
     };
     dirty = true;
   }

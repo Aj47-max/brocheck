@@ -28,6 +28,10 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
   const [smtpPass, setSmtpPass] = useState('');
   const [fromEmail, setFromEmail] = useState('');
   const [resendApiKey, setResendApiKey] = useState('');
+  const [rupeoEnabled, setRupeoEnabled] = useState(false);
+  const [rupeoBaseUrl, setRupeoBaseUrl] = useState('https://rupeo.onrender.com');
+  const [rupeoApiKey, setRupeoApiKey] = useState('');
+  const [rupeoApiSecret, setRupeoApiSecret] = useState('');
   const [testNotifyText, setTestNotifyText] = useState('Received ₹499 from Student via UPI');
   const [saving, setSaving] = useState(false);
 
@@ -48,6 +52,10 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
       setSmtpPass(data.settings.mail?.smtpPass || '');
       setFromEmail(data.settings.mail?.fromEmail || '');
       setResendApiKey(data.settings.mail?.resendApiKey || '');
+      setRupeoEnabled(Boolean(data.settings.rupeo?.enabled));
+      setRupeoBaseUrl(data.settings.rupeo?.baseUrl || 'https://rupeo.onrender.com');
+      setRupeoApiKey(data.settings.rupeo?.apiKey || '');
+      setRupeoApiSecret(data.settings.rupeo?.apiSecret || '');
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -78,9 +86,15 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
           fromEmail,
           resendApiKey,
         },
+        rupeo: {
+          enabled: rupeoEnabled,
+          baseUrl: rupeoBaseUrl,
+          apiKey: rupeoApiKey,
+          apiSecret: rupeoApiSecret,
+        },
       });
       onSettingsUpdated(res.settings);
-      showToast('Merchant UPI, Prices & Email OTP Settings saved ✅');
+      showToast('Merchant UPI, Prices, Email & Rupeo Link saved ✅');
       loadData();
     } catch (err) {
       showToast(err.message);
@@ -106,6 +120,19 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
       });
       showToast(res.matched ? `⚡ Auto-Approved: ${res.label}` : 'Webhook logged (koi matching pending order nahi mila)');
       loadData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleTestRupeo() {
+    try {
+      const res = await api.testRupeoConnection({
+        baseUrl: rupeoBaseUrl,
+        apiKey: rupeoApiKey,
+        apiSecret: rupeoApiSecret,
+      });
+      showToast(res.message);
     } catch (err) {
       showToast(err.message);
     }
@@ -356,6 +383,67 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
             <Save size={15} /> {saving ? 'Saving...' : 'Save UPI, Pricing & Email'}
           </button>
         </form>
+      </section>
+
+      {/* Link Rupeo Payment Gateway */}
+      <section className="admin-panel-card">
+        <div className="section-head">
+          <h3>🔗 Link Rupeo Payment Gateway</h3>
+          <span className={`pay-status ${rupeoEnabled ? 'approved' : 'pending'}`}>
+            {rupeoEnabled ? 'LINKED' : 'OPTIONAL'}
+          </span>
+        </div>
+        <p className="muted-sub">
+          Apne Rupeo app ka Base URL aur Merchant API Keys daalein — customer pay karte hi automatic order verify &amp; unlock hoga!
+        </p>
+
+        <div className="stack-form" style={{ marginTop: 10 }}>
+          <label className="roll-toggle-row">
+            <input
+              type="checkbox"
+              checked={rupeoEnabled}
+              onChange={(e) => setRupeoEnabled(e.target.checked)}
+            />
+            <span>Enable Live Rupeo Checkout (Auto-Pay)</span>
+          </label>
+          <label>
+            <span>Rupeo Base URL</span>
+            <input
+              type="url"
+              value={rupeoBaseUrl}
+              onChange={(e) => setRupeoBaseUrl(e.target.value)}
+              placeholder="https://rupeo.onrender.com"
+            />
+          </label>
+          <div className="two-col-inputs">
+            <label>
+              <span>Rupeo X-Api-Key</span>
+              <input
+                type="text"
+                value={rupeoApiKey}
+                onChange={(e) => setRupeoApiKey(e.target.value)}
+                placeholder="key_..."
+              />
+            </label>
+            <label>
+              <span>Rupeo X-Api-Secret</span>
+              <input
+                type="password"
+                value={rupeoApiSecret}
+                onChange={(e) => setRupeoApiSecret(e.target.value)}
+                placeholder="sec_..."
+              />
+            </label>
+          </div>
+          <div className="two-col-inputs">
+            <button type="button" className="secondary-cta" onClick={handleTestRupeo}>
+              Test Connection
+            </button>
+            <button type="button" className="primary-cta" onClick={handleSaveUpi} disabled={saving}>
+              Save Link
+            </button>
+          </div>
+        </div>
       </section>
 
       {/* Rupeo Auto-Verify Webhook Setup */}
