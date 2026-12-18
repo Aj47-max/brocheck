@@ -128,6 +128,7 @@ function loadLocalDb() {
       },
     ],
     payments: [],
+    nominations: [],
     elections: [createDefaultLocalElection()],
   };
   localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(initial));
@@ -282,7 +283,43 @@ async function localRequest(path, options = {}) {
     if (!user) throw new Error('Login required');
     return {
       elections: (db.elections || []).map((e) => sanitizeElection(e, user.id, deviceId)),
+      myNominations: (db.nominations || []).filter((n) => n.userId === user.id),
     };
+  }
+
+  const nomMatch = path.match(/^\/api\/elections\/([^/]+)\/nominate$/);
+  if (nomMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Nomination bharne ke liye login zaroori hai.');
+    const elec = (db.elections || []).find((e) => e.id === nomMatch[1]);
+    if (!elec) throw new Error('Election not found');
+    if (!elec.isOpen) throw new Error('Ye election close ho chuka hai.');
+    const fee = db.settings.proPlusPrice || 499;
+    const candidateName = String(body.name || user.name || '').trim();
+    const badge = String(body.badge || '').trim();
+    const utr = String(body.utr || '').trim();
+    if (!candidateName || !badge) throw new Error('Candidate Name aur Class/Branch daalein.');
+    if (utr.length < 6) throw new Error(`₹${fee} UPI payment ka valid UTR ID daalein.`);
+    db.nominations = db.nominations || [];
+    const nomination = {
+      id: `nom-${Date.now()}`,
+      electionId: elec.id,
+      electionTitle: elec.title,
+      userId: user.id,
+      userEmail: user.email,
+      candidateName,
+      badge,
+      tagline: String(body.tagline || '').trim() || 'Vote for positive campus change!',
+      emoji: String(body.emoji || '🎓').trim(),
+      amount: fee,
+      utr,
+      paidToUpi: db.settings.merchantUpiId,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    db.nominations.unshift(nomination);
+    saveLocalDb(db);
+    return { nomination };
   }
 
   const codeMatch = path.match(/^\/api\/elections\/code\/([^/]+)$/);
@@ -383,22 +420,53 @@ async function localRequest(path, options = {}) {
     const user = getLocalSessionUser(db);
     if (!user || user.role !== 'admin') throw new Error('Admin access required');
     const customers = db.users.filter((u) => u.role !== 'admin').map(sanitize);
-    const totalRevenue = db.payments
+    const paymentRev = db.payments
       .filter((p) => p.status === 'approved')
       .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const nominationRev = (db.nominations || [])
+      .filter((n) => n.status === 'approved')
+      .reduce((sum, n) => sum + Number(n.amount || 0), 0);
     return {
       settings: db.settings,
       customers,
       payments: db.payments,
+      nominations: db.nominations || [],
       electionsCount: (db.elections || []).length,
       stats: {
         totalCustomers: customers.length,
         proCustomers: customers.filter((c) => c.isPro).length,
         proPlusCustomers: customers.filter((c) => c.isProPlus).length,
-        pendingPayments: db.payments.filter((p) => p.status === 'pending').length,
-        totalRevenue,
+        pendingPayments:
+          db.payments.filter((p) => p.status === 'pending').length +
+          (db.nominations || []).filter((n) => n.status === 'pending').length,
+        totalRevenue: paymentRev + nominationRev,
       },
     };
+  }
+
+  const adminNomMatch = path.match(/^\/api\/admin\/nominations\/([^/]+)$/);
+  if (adminNomMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user || user.role !== 'admin') throw new Error('Admin access required');
+    const nom = (db.nominations || []).find((n) => n.id === adminNomMatch[1]);
+    if (!nom) throw new Error('Nomination not found');
+    nom.status = body.action === 'approve' ? 'approved' : 'rejected';
+    if (nom.status === 'approved') {
+      const elec = (db.elections || []).find((e) => e.id === nom.electionId);
+      if (elec && !elec.candidates.some((c) => c.nominationId === nom.id)) {
+        elec.candidates.push({
+          id: `cand-${Date.now()}`,
+          nominationId: nom.id,
+          name: nom.candidateName,
+          badge: nom.badge,
+          tagline: nom.tagline,
+          emoji: nom.emoji || '🎓',
+          votes: 0,
+        });
+      }
+    }
+    saveLocalDb(db);
+    return { nomination: nom };
   }
 
   if (path === '/api/admin/settings') {
@@ -490,6 +558,11 @@ export const api = {
   findElectionByCode: (code) => request(`/api/elections/code/${encodeURIComponent(code)}`),
   createElection: (payload) =>
     request('/api/elections', { method: 'POST', body: JSON.stringify(payload) }),
+  submitNomination: (electionId, payload) =>
+    request(`/api/elections/${electionId}/nominate`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   castVote: (electionId, candidateId) =>
     request(`/api/elections/${electionId}/vote`, {
       method: 'POST',
@@ -502,6 +575,8 @@ export const api = {
     request('/api/admin/settings', { method: 'POST', body: JSON.stringify(payload) }),
   reviewPayment: (id, action) =>
     request(`/api/admin/payments/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
+  reviewNomination: (id, action) =>
+    request(`/api/admin/nominations/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
   setUserTier: (id, tier) =>
     request(`/api/admin/users/${id}/tier`, { method: 'POST', body: JSON.stringify({ tier }) }),
 };

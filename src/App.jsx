@@ -410,6 +410,7 @@ export default function App() {
         {activeTab === 'vote' && (
           <VoteTab
             user={authUser}
+            settings={settings}
             onOpenPremiumPlus={() => openCheckoutWithPlan('pro_plus')}
             showToast={showToast}
           />

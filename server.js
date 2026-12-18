@@ -193,13 +193,61 @@ async function handleApi(req, res, pathname) {
     });
   }
 
-  // Elections: List all elections
+  // Elections: List all elections + user's own nominations
   if (req.method === 'GET' && pathname === '/api/elections') {
     const user = getAuthUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Login required' });
     const deviceId = getDeviceId(req);
     const elections = (db.elections || []).map((e) => sanitizeElectionForUser(e, user.id, deviceId));
-    return sendJson(res, 200, { elections });
+    const myNominations = (db.nominations || []).filter((n) => n.userId === user.id);
+    return sendJson(res, 200, { elections, myNominations });
+  }
+
+  // Elections: Submit Candidate Nomination Form (₹499 Fee)
+  const nomMatch = pathname.match(/^\/api\/elections\/([^/]+)\/nominate$/);
+  if (req.method === 'POST' && nomMatch) {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Nomination bharne ke liye login zaroori hai.' });
+
+    const election = (db.elections || []).find((e) => e.id === nomMatch[1]);
+    if (!election) return sendJson(res, 404, { error: 'Election not found' });
+    if (!election.isOpen) return sendJson(res, 400, { error: 'Ye election close ho chuka hai.' });
+
+    const body = await readBody(req);
+    const candidateName = String(body.name || user.name || '').trim();
+    const badge = String(body.badge || '').trim();
+    const tagline = String(body.tagline || '').trim();
+    const emoji = String(body.emoji || '🎓').trim();
+    const utr = String(body.utr || '').trim();
+    const fee = db.settings.proPlusPrice || 499;
+
+    if (!candidateName || !badge) {
+      return sendJson(res, 400, { error: 'Candidate Name aur Class/Branch/Party daalein.' });
+    }
+    if (utr.length < 6) {
+      return sendJson(res, 400, { error: `₹${fee} UPI payment ka valid UTR / Ref ID daalein.` });
+    }
+
+    db.nominations = db.nominations || [];
+    const nomination = {
+      id: `nom-${Date.now()}`,
+      electionId: election.id,
+      electionTitle: election.title,
+      userId: user.id,
+      userEmail: user.email,
+      candidateName,
+      badge,
+      tagline: tagline || 'Vote for positive campus change!',
+      emoji,
+      amount: fee,
+      utr,
+      paidToUpi: db.settings.merchantUpiId,
+      status: 'pending',
+      createdAt: new Date().toISOString(),
+    };
+    db.nominations.unshift(nomination);
+    writeDb(db);
+    return sendJson(res, 201, { nomination });
   }
 
   // Elections: Find by Join Code
@@ -345,23 +393,66 @@ async function handleApi(req, res, pathname) {
     if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
 
     const customers = db.users.filter((u) => u.role !== 'admin').map(sanitizeUser);
-    const totalRevenue = db.payments
+    const paymentRev = db.payments
       .filter((p) => p.status === 'approved')
       .reduce((sum, p) => sum + Number(p.amount || 0), 0);
+    const nominationRev = (db.nominations || [])
+      .filter((n) => n.status === 'approved')
+      .reduce((sum, n) => sum + Number(n.amount || 0), 0);
 
     return sendJson(res, 200, {
       settings: db.settings,
       customers,
       payments: db.payments,
+      nominations: db.nominations || [],
       electionsCount: (db.elections || []).length,
       stats: {
         totalCustomers: customers.length,
         proCustomers: customers.filter((c) => c.isPro).length,
         proPlusCustomers: customers.filter((c) => c.isProPlus).length,
-        pendingPayments: db.payments.filter((p) => p.status === 'pending').length,
-        totalRevenue,
+        pendingPayments:
+          db.payments.filter((p) => p.status === 'pending').length +
+          (db.nominations || []).filter((n) => n.status === 'pending').length,
+        totalRevenue: paymentRev + nominationRev,
       },
     });
+  }
+
+  // Admin: Approve / Reject Candidate Nomination (₹499)
+  const adminNomMatch = pathname.match(/^\/api\/admin\/nominations\/([^/]+)$/);
+  if (req.method === 'POST' && adminNomMatch) {
+    const user = getAuthUser(req, db);
+    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+
+    const nom = (db.nominations || []).find((n) => n.id === adminNomMatch[1]);
+    if (!nom) return sendJson(res, 404, { error: 'Nomination not found' });
+
+    const body = await readBody(req);
+    const action = body.action === 'approve' ? 'approved' : 'rejected';
+    nom.status = action;
+    nom.reviewedAt = new Date().toISOString();
+
+    if (action === 'approved') {
+      const election = (db.elections || []).find((e) => e.id === nom.electionId);
+      if (election) {
+        election.candidates = election.candidates || [];
+        const alreadyAdded = election.candidates.some((c) => c.nominationId === nom.id);
+        if (!alreadyAdded) {
+          election.candidates.push({
+            id: `cand-${Date.now()}`,
+            nominationId: nom.id,
+            name: nom.candidateName,
+            badge: nom.badge,
+            tagline: nom.tagline,
+            emoji: nom.emoji || '🎓',
+            votes: 0,
+          });
+        }
+      }
+    }
+
+    writeDb(db);
+    return sendJson(res, 200, { nomination: nom });
   }
 
   // Admin: Update Merchant UPI & Subscription Prices

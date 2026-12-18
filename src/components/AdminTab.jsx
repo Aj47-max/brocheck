@@ -75,6 +75,20 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
     }
   }
 
+  async function handleReviewNomination(id, action) {
+    try {
+      await api.reviewNomination(id, action);
+      showToast(
+        action === 'approve'
+          ? 'Candidate approved & added to Election Ballot ✅'
+          : 'Candidate nomination rejected'
+      );
+      loadData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   async function handleTierChange(userId, tier) {
     try {
       await api.setUserTier(userId, tier);
@@ -91,6 +105,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
 
   const stats = overview?.stats || {};
   const payments = overview?.payments || [];
+  const nominations = overview?.nominations || [];
   const customers = overview?.customers || [];
 
   return (
@@ -188,7 +203,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
               />
             </label>
             <label>
-              <span>Premium+ (₹)</span>
+              <span>Candidate Form (₹)</span>
               <input
                 type="number"
                 min="1"
@@ -201,6 +216,60 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
             <Save size={15} /> {saving ? 'Saving...' : 'Save UPI & Pricing'}
           </button>
         </form>
+      </section>
+
+      {/* Candidate Nominations Queue (₹499) */}
+      <section className="section-block">
+        <div className="section-head">
+          <h3>🎓 Candidate Nomination Forms ({nominations.length})</h3>
+        </div>
+        {nominations.length === 0 ? (
+          <div className="empty-card">
+            Abhi koi Candidate ₹499 form nahi aaya hai. Jab koi student election mein khade hone ka form bharega toh yahan dikhega!
+          </div>
+        ) : (
+          <div className="admin-list">
+            {nominations.map((n) => (
+              <div key={n.id} className="admin-item-card">
+                <div className="admin-item-top">
+                  <div>
+                    <strong>
+                      {n.emoji} {n.candidateName}
+                    </strong>
+                    <div className="muted-sub">
+                      {n.badge} • {n.electionTitle}
+                    </div>
+                  </div>
+                  <div className="split-amt-box">
+                    <strong>{formatINR(n.amount)}</strong>
+                    <span className={`pay-status ${n.status}`}>{n.status.toUpperCase()}</span>
+                  </div>
+                </div>
+                <div className="utr-line">
+                  UTR: <code>{n.utr}</code> • {n.userEmail}
+                </div>
+                {n.status === 'pending' && (
+                  <div className="admin-review-actions">
+                    <button
+                      type="button"
+                      className="approve-btn"
+                      onClick={() => handleReviewNomination(n.id, 'approve')}
+                    >
+                      <Check size={14} /> Approve &amp; Add to Ballot
+                    </button>
+                    <button
+                      type="button"
+                      className="reject-btn"
+                      onClick={() => handleReviewNomination(n.id, 'reject')}
+                    >
+                      <X size={14} /> Reject
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* UPI Payment Approvals Queue */}

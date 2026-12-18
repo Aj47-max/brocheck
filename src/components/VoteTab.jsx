@@ -10,8 +10,14 @@ import {
   CheckCircle2,
   Sparkles,
   Power,
+  UserPlus,
+  Copy,
+  ExternalLink,
+  QrCode,
+  Clock,
 } from 'lucide-react';
 import { api } from '../data/api';
+import { buildUpiLink, formatINR } from '../data/storage';
 
 function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, onConfirm }) {
   const [progress, setProgress] = useState(0);
@@ -20,22 +26,19 @@ function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, onConfirm })
   const startRef = useRef(0);
   const firedRef = useRef(false);
 
-  const stopHold = useCallback(
-    (showHint = false) => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
+  const stopHold = useCallback((showHint = false) => {
+    if (timerRef.current) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    setHolding(false);
+    if (!firedRef.current) {
+      setProgress(0);
+      if (showHint && navigator.vibrate) {
+        navigator.vibrate(15);
       }
-      setHolding(false);
-      if (!firedRef.current) {
-        setProgress(0);
-        if (showHint && navigator.vibrate) {
-          navigator.vibrate(15);
-        }
-      }
-    },
-    []
-  );
+    }
+  }, []);
 
   useEffect(() => () => stopHold(false), [stopHold]);
 
@@ -92,11 +95,7 @@ function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, onConfirm })
       <span className="smart-vote-fill" style={{ width: `${progress}%` }} />
       <span className="smart-vote-label">
         <Vote size={15} />
-        <span>
-          {holding
-            ? `Locking Vote... ${progress}%`
-            : 'Hold 1s to Vote 🔒'}
-        </span>
+        <span>{holding ? `Locking Vote... ${progress}%` : 'Hold 1s to Vote 🔒'}</span>
       </span>
     </button>
   );
@@ -104,12 +103,23 @@ function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, onConfirm })
 
 const CAND_EMOJIS = ['🚀', '🎤', '🏆', '🔥', '🎓', '⚡'];
 
-export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
+export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [elections, setElections] = useState([]);
+  const [myNominations, setMyNominations] = useState([]);
   const [selectedId, setSelectedId] = useState('');
   const [joinCodeInput, setJoinCodeInput] = useState('');
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
+  const [showNominate, setShowNominate] = useState(false);
+
+  // Candidate Nomination Form (₹499)
+  const [nomName, setNomName] = useState(user?.name || '');
+  const [nomBadge, setNomBadge] = useState('');
+  const [nomTagline, setNomTagline] = useState('');
+  const [nomEmoji, setNomEmoji] = useState('🎓');
+  const [nomUtr, setNomUtr] = useState('');
+  const [showNomQr, setShowNomQr] = useState(false);
+  const [nomLoading, setNomLoading] = useState(false);
 
   // Create Election Form
   const [title, setTitle] = useState('');
@@ -121,6 +131,7 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
   ]);
 
   const canHost = Boolean(user?.isProPlus || user?.role === 'admin');
+  const candidateFee = settings?.proPlusPrice || 499;
 
   const loadElections = useCallback(async () => {
     setLoading(true);
@@ -128,6 +139,7 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
       const res = await api.getElections();
       const list = res.elections || [];
       setElections(list);
+      setMyNominations(res.myNominations || []);
       const urlCode = new URLSearchParams(window.location.search).get('vote');
       if (urlCode) {
         const found = list.find((e) => e.joinCode.toUpperCase() === urlCode.toUpperCase());
@@ -147,6 +159,14 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
   }, [loadElections]);
 
   const activeElection = elections.find((e) => e.id === selectedId) || elections[0] || null;
+  const activeNom = myNominations.find((n) => n.electionId === activeElection?.id);
+
+  const nomUpiLink = buildUpiLink(
+    settings?.merchantUpiId || 'ahirarjun47-8@oksbi',
+    settings?.merchantName || 'A. J • BroCheck',
+    candidateFee,
+    `Candidate Form (${activeElection?.joinCode || 'Election'})`
+  );
 
   async function handleJoinCode(e) {
     e.preventDefault();
@@ -157,7 +177,9 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
       if (res.election) {
         setElections((prev) => {
           const exists = prev.some((x) => x.id === res.election.id);
-          return exists ? prev.map((x) => (x.id === res.election.id ? res.election : x)) : [res.election, ...prev];
+          return exists
+            ? prev.map((x) => (x.id === res.election.id ? res.election : x))
+            : [res.election, ...prev];
         });
         setSelectedId(res.election.id);
         setJoinCodeInput('');
@@ -191,7 +213,7 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
 
   function handleShareElection(elec) {
     const shareUrl = `${window.location.origin}/?vote=${elec.joinCode}`;
-    const msg = `🗳️ *${elec.title}* (${elec.orgName})\nPosition: ${elec.position}\n\nApna vote dene ke liye BroCheck app open karein aur Join Code daalein:\n👉 Code: *${elec.joinCode}*\nLink: ${shareUrl}\n\n🔒 1 Mobile = 1 Vote (Zero Fake Votes)`;
+    const msg = `🗳️ *${elec.title}* (${elec.orgName})\nPosition: ${elec.position}\n\nVote dene ya Candidate form bharne ke liye BroCheck open karein:\n👉 Code: *${elec.joinCode}*\nLink: ${shareUrl}\n\n🔒 1 Mobile = 1 Vote (Zero Fake Votes)`;
     window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noreferrer');
     if (navigator.clipboard) {
       navigator.clipboard.writeText(elec.joinCode).catch(() => {});
@@ -201,7 +223,7 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
 
   function handleOpenCreate() {
     if (!canHost) {
-      showToast('Election host karne ke liye Premium+ (₹499) chahiye 👑');
+      showToast(`Election host karne ke liye Premium+ (${formatINR(candidateFee)}) chahiye 👑`);
       onOpenPremiumPlus();
       return;
     }
@@ -232,6 +254,29 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
     }
   }
 
+  async function handleNominationSubmit(e) {
+    e.preventDefault();
+    if (!activeElection) return;
+    setNomLoading(true);
+    try {
+      const res = await api.submitNomination(activeElection.id, {
+        name: nomName,
+        badge: nomBadge,
+        tagline: nomTagline,
+        emoji: nomEmoji,
+        utr: nomUtr,
+      });
+      setMyNominations((prev) => [res.nomination, ...prev]);
+      setShowNominate(false);
+      setNomUtr('');
+      showToast('Candidate Form submitted! Admin approval ke baad ballot pe naam aayega ✅');
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      setNomLoading(false);
+    }
+  }
+
   return (
     <div className="tab-content">
       {/* Anti-Fake Vote Hero Banner */}
@@ -243,13 +288,13 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
           </div>
           <button type="button" className="text-btn" onClick={handleOpenCreate}>
             {canHost ? <Plus size={14} /> : <Crown size={14} />}
-            <span>{canHost ? 'Host Election' : 'Premium+ ₹499'}</span>
+            <span>{canHost ? 'Host Election' : `Premium+ ${formatINR(candidateFee)}`}</span>
           </button>
         </div>
 
         <div className="anti-fake-pill">
           <ShieldCheck size={14} />
-          <span>1 Mobile + 1 Login = Strictly 1 Vote (Anti-Fake Guard Active)</span>
+          <span>1 Mobile + 1 Login = Strictly 1 Vote • Voters Free • Candidates {formatINR(candidateFee)}</span>
         </div>
 
         {/* Join Election by Code */}
@@ -287,7 +332,7 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
         <div className="empty-card">Loading active elections...</div>
       ) : !activeElection ? (
         <div className="empty-card">
-          Abhi koi election active nahi hai. Upar code daalein ya Premium+ se apna school/college election banayein!
+          Abhi koi election active nahi hai. Upar code daalein ya Admin se election create karwayein!
         </div>
       ) : (
         <section className="election-board">
@@ -309,13 +354,25 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
               <div className="join-code-badge">
                 Code: <code>{activeElection.joinCode}</code>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {activeElection.isOpen && (
+                  <button
+                    type="button"
+                    className="mini-action upi"
+                    onClick={() => {
+                      setNomName(user?.name || '');
+                      setShowNominate(true);
+                    }}
+                  >
+                    <UserPlus size={13} /> Stand in Election ({formatINR(candidateFee)})
+                  </button>
+                )}
                 <button
                   type="button"
                   className="mini-action wa"
                   onClick={() => handleShareElection(activeElection)}
                 >
-                  <Share2 size={13} /> Invite Group
+                  <Share2 size={13} /> Invite
                 </button>
                 {(user?.role === 'admin' || activeElection.createdById === user?.id) && (
                   <button
@@ -328,6 +385,26 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
                 )}
               </div>
             </div>
+
+            {activeNom && (
+              <div className="vote-receipt-banner" style={{ marginTop: 10 }}>
+                {activeNom.status === 'approved' ? (
+                  <>
+                    <CheckCircle2 size={15} />
+                    <span>Aapka Candidate Form approved hai — aap ballot par live ho! 🎉</span>
+                  </>
+                ) : activeNom.status === 'rejected' ? (
+                  <span>Aapka nomination reject hua (UTR: {activeNom.utr})</span>
+                ) : (
+                  <>
+                    <Clock size={15} />
+                    <span>
+                      Candidate Form ({formatINR(activeNom.amount)}) pending approval • UTR: <b>{activeNom.utr}</b>
+                    </span>
+                  </>
+                )}
+              </div>
+            )}
 
             {activeElection.hasVoted && (
               <div className="vote-receipt-banner">
@@ -387,7 +464,132 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
         </section>
       )}
 
-      {/* Create Election Modal (Premium+ ₹499) */}
+      {/* Candidate Nomination Form Modal (₹499 Fee) */}
+      {showNominate && activeElection && (
+        <div className="modal-backdrop" onClick={() => setShowNominate(false)}>
+          <div className="modal-sheet checkout-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>Candidate Nomination ({formatINR(candidateFee)}) 🎓</h3>
+              <button type="button" className="close-x" onClick={() => setShowNominate(false)}>
+                ✕
+              </button>
+            </div>
+
+            <div className="plus-highlight-box">
+              <Vote size={15} />
+              <span>
+                Election: <b>{activeElection.title}</b>. Khade hone ke liye form bharein aur{' '}
+                <b>{formatINR(candidateFee)}</b> nomination fee pay karein.
+              </span>
+            </div>
+
+            <form onSubmit={handleNominationSubmit} className="stack-form">
+              <div className="emoji-picker">
+                {CAND_EMOJIS.map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    className={`emoji-opt ${nomEmoji === em ? 'active' : ''}`}
+                    onClick={() => setNomEmoji(em)}
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+              <label>
+                <span>Candidate Name</span>
+                <input
+                  type="text"
+                  value={nomName}
+                  onChange={(e) => setNomName(e.target.value)}
+                  placeholder="Your Full Name"
+                  required
+                />
+              </label>
+              <label>
+                <span>Class / Branch / Party</span>
+                <input
+                  type="text"
+                  value={nomBadge}
+                  onChange={(e) => setNomBadge(e.target.value)}
+                  placeholder="e.g. TY BCA • Team Innovate"
+                  required
+                />
+              </label>
+              <label>
+                <span>Your Manifesto / Slogan</span>
+                <input
+                  type="text"
+                  value={nomTagline}
+                  onChange={(e) => setNomTagline(e.target.value)}
+                  placeholder="e.g. Better Wi-Fi, Fest & Student Support!"
+                />
+              </label>
+
+              {/* Pay ₹499 via UPI */}
+              <div className="upi-pay-box" style={{ flexDirection: 'column', alignItems: 'stretch', marginBottom: 4 }}>
+                <div className="upi-meta">
+                  <span className="eyebrow">NOMINATION FEE ({formatINR(candidateFee)})</span>
+                  <div className="upi-id-row">
+                    <code>{settings?.merchantUpiId || 'ahirarjun47-8@oksbi'}</code>
+                    <button
+                      type="button"
+                      className="mini-action copy"
+                      onClick={() => {
+                        const upi = settings?.merchantUpiId || 'ahirarjun47-8@oksbi';
+                        if (navigator.clipboard) navigator.clipboard.writeText(upi).catch(() => {});
+                        showToast(`Copied UPI: ${upi}`);
+                      }}
+                    >
+                      <Copy size={13} /> Copy
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                    <a href={nomUpiLink} className="primary-cta compact" style={{ flex: 1 }}>
+                      <ExternalLink size={14} /> Pay {formatINR(candidateFee)} via UPI
+                    </a>
+                    <button
+                      type="button"
+                      className="mini-action copy"
+                      onClick={() => setShowNomQr((v) => !v)}
+                    >
+                      <QrCode size={14} /> {showNomQr ? 'Hide QR' : 'Show QR'}
+                    </button>
+                  </div>
+                </div>
+
+                {showNomQr && (
+                  <div className="qr-frame" style={{ alignSelf: 'center', marginTop: 6 }}>
+                    <img
+                      src="/merchant-qr.png"
+                      alt="Arjun GPay UPI QR Code"
+                      className="qr-img"
+                      style={{ width: 170, height: 'auto', borderRadius: 10 }}
+                    />
+                  </div>
+                )}
+              </div>
+
+              <label>
+                <span>{formatINR(candidateFee)} Payment UTR / Ref ID</span>
+                <input
+                  type="text"
+                  value={nomUtr}
+                  onChange={(e) => setNomUtr(e.target.value)}
+                  placeholder="e.g. 435219874512"
+                  required
+                />
+              </label>
+
+              <button type="submit" className="primary-cta" disabled={nomLoading}>
+                {nomLoading ? 'Submitting...' : `Submit Candidate Form (${formatINR(candidateFee)}) 🚀`}
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Create Election Modal (Admin / Premium+ Host) */}
       {showCreate && (
         <div className="modal-backdrop" onClick={() => setShowCreate(false)}>
           <div className="modal-sheet checkout-sheet" onClick={(e) => e.stopPropagation()}>
@@ -433,7 +635,9 @@ export function VoteTab({ user, onOpenPremiumPlus, showToast }) {
               </div>
 
               <div className="section-head" style={{ marginTop: 4 }}>
-                <span className="eyebrow" style={{ margin: 0 }}>CANDIDATES ({candidates.length})</span>
+                <span className="eyebrow" style={{ margin: 0 }}>
+                  INITIAL CANDIDATES ({candidates.length})
+                </span>
                 <button
                   type="button"
                   className="text-btn"

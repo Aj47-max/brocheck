@@ -141,6 +141,7 @@ function createInitialDb() {
       },
     ],
     payments: [],
+    nominations: [],
     elections: [createSampleElection()],
   };
 }
@@ -157,6 +158,10 @@ export function readDb() {
   if (!db.settings) db.settings = {};
   if (!db.settings.proPlusPrice) {
     db.settings.proPlusPrice = 499;
+    dirty = true;
+  }
+  if (!Array.isArray(db.nominations)) {
+    db.nominations = [];
     dirty = true;
   }
   if (!Array.isArray(db.elections) || db.elections.length === 0) {
