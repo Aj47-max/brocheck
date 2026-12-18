@@ -414,7 +414,9 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
             <div key={c.id} className="admin-user-row">
               <div>
                 <strong>{c.name}</strong>
-                <div className="muted-sub">{c.email}</div>
+                <div className="muted-sub">
+                  {c.email} • Refs: {c.referralCount || 0} ({c.referralCode || '—'})
+                </div>
               </div>
               <select
                 value={c.tier || (c.isProPlus ? 'pro_plus' : c.isPro ? 'pro' : 'free')}

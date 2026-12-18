@@ -1,10 +1,11 @@
 import React, { useMemo } from 'react';
-import { Download, Crown, Gift, PlayCircle, Copy, Sparkles, Vote } from 'lucide-react';
+import { Download, Crown, Gift, PlayCircle, Copy, Sparkles, Vote, Users, Share2 } from 'lucide-react';
 import { CATEGORIES, STUDENT_DEALS, getWrappedPersona } from '../data/roastEngine';
 import { formatINR } from '../data/storage';
 import { BroCheckLogo } from './BroCheckLogo';
 
 export function WrappedTab({
+  authUser,
   profile,
   settings,
   expenses,
@@ -141,6 +142,69 @@ export function WrappedTab({
         <button type="button" className="primary-cta" onClick={downloadWrappedCard}>
           <Download size={16} /> Download Story Card (PNG)
         </button>
+      </section>
+
+      {/* Refer 3 Friends = 7 Days Free Pro */}
+      <section className="pro-card">
+        <div className="pro-head">
+          <div className="pro-badge">
+            <Users size={15} /> Refer 3 Friends = 7 Days Pro
+          </div>
+          <span className="pro-price">{(authUser?.referralCount || 0) % 3}/3 Joined</span>
+        </div>
+        <p className="muted-sub" style={{ marginBottom: 10 }}>
+          Apne 3 college friends ko invite karo — jaise hi 3 dost account banayenge, aapko <b>7 Days Shark Tank Pro</b> free milega!
+        </p>
+
+        <div className="progress-track" style={{ marginBottom: 10 }}>
+          <div
+            className="progress-fill"
+            style={{
+              width: `${Math.min(100, (((authUser?.referralCount || 0) % 3) / 3) * 100 || (authUser?.referralCount >= 3 ? 100 : 0))}%`,
+            }}
+          />
+        </div>
+
+        <div className="election-share-row" style={{ marginTop: 0 }}>
+          <div className="join-code-badge">
+            Your Code: <code>{authUser?.referralCode || 'BRO-USER'}</code>
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button
+              type="button"
+              className="mini-action copy"
+              onClick={() => {
+                const code = authUser?.referralCode || '';
+                if (navigator.clipboard) navigator.clipboard.writeText(code).catch(() => {});
+                showToast(`Referral code "${code}" copied!`);
+              }}
+            >
+              <Copy size={13} /> Copy
+            </button>
+            <button
+              type="button"
+              className="mini-action wa"
+              onClick={() => {
+                const code = authUser?.referralCode || '';
+                const link = `${window.location.origin}/?ref=${code}`;
+                const msg = `Yo bro 👋 BroCheck app try kar — daily chai/Zomato kharcha roast karta hai aur CR voting bhi hai!\nMera Referral Code *${code}* use karke account bana le:\n${link}`;
+                window.open(`https://wa.me/?text=${encodeURIComponent(msg)}`, '_blank', 'noreferrer');
+              }}
+            >
+              <Share2 size={13} /> Invite
+            </button>
+          </div>
+        </div>
+
+        {authUser?.tempProActive && authUser?.proExpiresAt && (
+          <div className="vote-receipt-banner" style={{ marginTop: 10 }}>
+            <Sparkles size={14} />
+            <span>
+              🎉 7-Day Referral Pro Active! (Valid till{' '}
+              {new Date(authUser.proExpiresAt).toLocaleDateString('en-IN')})
+            </span>
+          </div>
+        )}
       </section>
 
       {/* Premium+ Election Hosting Plan (₹499) */}

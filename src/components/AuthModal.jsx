@@ -4,11 +4,13 @@ import { BroCheckLogo } from './BroCheckLogo';
 import { api } from '../data/api';
 
 export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab = 'customer' }) {
+  const urlRef = new URLSearchParams(window.location.search).get('ref') || '';
   const [roleTab, setRoleTab] = useState(initialTab); // 'customer' | 'admin'
-  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot'
+  const [mode, setMode] = useState(urlRef ? 'register' : 'login'); // 'login' | 'register' | 'forgot'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [referralCode, setReferralCode] = useState(urlRef.toUpperCase());
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [otpSent, setOtpSent] = useState(false);
@@ -37,7 +39,7 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
     try {
       let data;
       if (roleTab === 'customer' && mode === 'register') {
-        data = await api.register({ name, email, password });
+        data = await api.register({ name, email, password, referralCode });
       } else {
         data = await api.login({ email, password, role: roleTab });
       }
@@ -224,16 +226,27 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
 
           <form onSubmit={handleSubmit} className="stack-form">
             {roleTab === 'customer' && mode === 'register' && (
-              <label>
-                <span>Full Name</span>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="e.g. Priya Verma"
-                  required
-                />
-              </label>
+              <>
+                <label>
+                  <span>Full Name</span>
+                  <input
+                    type="text"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Priya Verma"
+                    required
+                  />
+                </label>
+                <label>
+                  <span>Friend Referral Code (Optional)</span>
+                  <input
+                    type="text"
+                    value={referralCode}
+                    onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                    placeholder="e.g. BRO-ARJUN"
+                  />
+                </label>
+              </>
             )}
 
             <label>

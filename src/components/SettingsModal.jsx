@@ -178,6 +178,7 @@ export function SettingsModal({
                   <span>
                     <Crown size={12} /> {expensesCount} Logs
                   </span>
+                  <span>Refs: {authUser?.referralCount || 0}</span>
                 </div>
               </div>
             </div>

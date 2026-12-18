@@ -14,6 +14,7 @@ import {
   sanitizeElectionForUser,
   getNextSevenPmIso,
   computeWinner,
+  generateReferralCode,
 } from './server/store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -84,18 +85,25 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { settings: db.settings });
   }
 
-  // Register Customer
+  // Register Customer (supports optional referralCode)
   if (req.method === 'POST' && pathname === '/api/auth/register') {
     const body = await readBody(req);
     const name = String(body.name || '').trim();
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
+    const refInput = String(body.referralCode || '').trim().toUpperCase();
+    const deviceId = getDeviceId(req, body);
 
     if (!name || !email.includes('@') || password.length < 6) {
       return sendJson(res, 400, { error: 'Valid name, email aur kam se kam 6-char password daalein.' });
     }
     if (db.users.some((u) => u.email.toLowerCase() === email)) {
       return sendJson(res, 409, { error: 'Ye email already registered hai. Login karein!' });
+    }
+
+    let referrer = null;
+    if (refInput) {
+      referrer = db.users.find((u) => (u.referralCode || '').toUpperCase() === refInput) || null;
     }
 
     const newUser = {
@@ -106,14 +114,37 @@ async function handleApi(req, res, pathname) {
       tier: 'free',
       isPro: false,
       isProPlus: false,
+      deviceId: deviceId || null,
+      referralCode: generateReferralCode(name, email),
+      referralCount: 0,
+      referredBy: referrer ? referrer.id : null,
       passwordHash: hashPassword(password),
       createdAt: new Date().toISOString(),
     };
+
+    let referralRewarded = false;
+    if (referrer && (!deviceId || referrer.deviceId !== deviceId)) {
+      referrer.referralCount = Number(referrer.referralCount || 0) + 1;
+      if (referrer.referralCount >= 3 && referrer.referralCount % 3 === 0) {
+        const baseMs =
+          referrer.proExpiresAt && new Date(referrer.proExpiresAt).getTime() > Date.now()
+            ? new Date(referrer.proExpiresAt).getTime()
+            : Date.now();
+        referrer.proExpiresAt = new Date(baseMs + 7 * 24 * 60 * 60 * 1000).toISOString();
+      }
+      referralRewarded = true;
+    }
+
     db.users.push(newUser);
     writeDb(db);
 
     const token = signToken({ id: newUser.id, role: newUser.role });
-    return sendJson(res, 201, { token, user: sanitizeUser(newUser), settings: db.settings });
+    return sendJson(res, 201, {
+      token,
+      user: sanitizeUser(newUser),
+      settings: db.settings,
+      referralRewarded,
+    });
   }
 
   // Login (Admin or Customer)
@@ -129,6 +160,11 @@ async function handleApi(req, res, pathname) {
     }
     if (expectedRole === 'admin' && user.role !== 'admin') {
       return sendJson(res, 403, { error: 'Ye account Admin nahi hai.' });
+    }
+    const deviceId = getDeviceId(req);
+    if (deviceId && !user.deviceId) {
+      user.deviceId = deviceId;
+      writeDb(db);
     }
 
     const token = signToken({ id: user.id, role: user.role });

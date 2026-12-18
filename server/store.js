@@ -64,6 +64,21 @@ export function verifyToken(token) {
   }
 }
 
+export function generateReferralCode(name = 'BRO', seed = '') {
+  const clean = String(name || 'BRO')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 4)
+    .padEnd(3, 'X');
+  const suffix = crypto
+    .createHash('sha256')
+    .update(`${name}:${seed}:${Date.now()}:${Math.random()}`)
+    .digest('hex')
+    .slice(0, 4)
+    .toUpperCase();
+  return `BRO-${clean}${suffix}`;
+}
+
 export function getNextSevenPmIso(fromDate = new Date()) {
   const target = new Date(fromDate);
   target.setHours(19, 0, 0, 0); // 7:00 PM local time
@@ -220,6 +235,8 @@ function createInitialDb() {
         tier: 'pro_plus',
         isPro: true,
         isProPlus: true,
+        referralCode: 'BRO-ARJUN',
+        referralCount: 0,
         passwordHash: getInitialAdminHash(),
         createdAt: new Date().toISOString(),
       },
@@ -231,6 +248,8 @@ function createInitialDb() {
         tier: 'free',
         isPro: false,
         isProPlus: false,
+        referralCode: 'BRO-ROHAN',
+        referralCount: 0,
         passwordHash: hashPassword('Demo1234!'),
         createdAt: new Date().toISOString(),
       },
@@ -306,6 +325,14 @@ export function readDb() {
     dirty = true;
   }
   if (dirty) writeDb(db);
+  (db.users || []).forEach((u) => {
+    if (!u.referralCode) {
+      u.referralCode = generateReferralCode(u.name, u.id);
+      if (typeof u.referralCount !== 'number') u.referralCount = 0;
+      dirty = true;
+    }
+  });
+  if (dirty) writeDb(db);
   return db;
 }
 
@@ -317,10 +344,17 @@ export function sanitizeUser(user) {
   if (!user) return null;
   const { passwordHash, ...safe } = user;
   const tier = safe.tier || (safe.isProPlus ? 'pro_plus' : safe.isPro ? 'pro' : 'free');
+  const tempProActive = Boolean(
+    safe.proExpiresAt && new Date(safe.proExpiresAt).getTime() > Date.now()
+  );
   return {
     ...safe,
     college: safe.college || '',
     course: safe.course || '',
+    referralCode: safe.referralCode || 'BRO-USER',
+    referralCount: Number(safe.referralCount || 0),
+    proExpiresAt: safe.proExpiresAt || null,
+    tempProActive,
     notifications: {
       dailyStreak: true,
       electionResult: true,
@@ -329,7 +363,9 @@ export function sanitizeUser(user) {
       ...(safe.notifications || {}),
     },
     tier,
-    isPro: Boolean(safe.isPro || tier === 'pro' || tier === 'pro_plus' || safe.role === 'admin'),
+    isPro: Boolean(
+      safe.isPro || tier === 'pro' || tier === 'pro_plus' || safe.role === 'admin' || tempProActive
+    ),
     isProPlus: Boolean(safe.isProPlus || tier === 'pro_plus' || safe.role === 'admin'),
   };
 }

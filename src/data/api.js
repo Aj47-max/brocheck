@@ -44,6 +44,16 @@ async function sha256Hex(text) {
   return text;
 }
 
+function generateLocalReferralCode(name = 'BRO') {
+  const clean = String(name || 'BRO')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 4)
+    .padEnd(3, 'X');
+  const suffix = Math.random().toString(16).slice(2, 6).toUpperCase();
+  return `BRO-${clean}${suffix}`;
+}
+
 function getNextSevenPmIso(fromDate = new Date()) {
   const target = new Date(fromDate);
   target.setHours(19, 0, 0, 0);
@@ -215,6 +225,8 @@ function loadLocalDb() {
         tier: 'pro_plus',
         isPro: true,
         isProPlus: true,
+        referralCode: 'BRO-ARJUN',
+        referralCount: 0,
         passHash: ADMIN_SHA256,
         createdAt: new Date().toISOString(),
       },
@@ -226,6 +238,8 @@ function loadLocalDb() {
         tier: 'free',
         isPro: false,
         isProPlus: false,
+        referralCode: 'BRO-ROHAN',
+        referralCount: 0,
         demoPlainHint: 'Demo1234!',
         passHash: DEMO_SHA256,
         createdAt: new Date().toISOString(),
@@ -248,10 +262,17 @@ function sanitize(u) {
   if (!u) return null;
   const { passHash, demoPlainHint, ...safe } = u;
   const tier = safe.tier || (safe.isProPlus ? 'pro_plus' : safe.isPro ? 'pro' : 'free');
+  const tempProActive = Boolean(
+    safe.proExpiresAt && new Date(safe.proExpiresAt).getTime() > Date.now()
+  );
   return {
     ...safe,
     college: safe.college || '',
     course: safe.course || '',
+    referralCode: safe.referralCode || 'BRO-USER',
+    referralCount: Number(safe.referralCount || 0),
+    proExpiresAt: safe.proExpiresAt || null,
+    tempProActive,
     notifications: {
       dailyStreak: true,
       electionResult: true,
@@ -260,7 +281,9 @@ function sanitize(u) {
       ...(safe.notifications || {}),
     },
     tier,
-    isPro: Boolean(safe.isPro || tier === 'pro' || tier === 'pro_plus' || safe.role === 'admin'),
+    isPro: Boolean(
+      safe.isPro || tier === 'pro' || tier === 'pro_plus' || safe.role === 'admin' || tempProActive
+    ),
     isProPlus: Boolean(safe.isProPlus || tier === 'pro_plus' || safe.role === 'admin'),
   };
 }
@@ -312,12 +335,16 @@ async function localRequest(path, options = {}) {
     const name = String(body.name || '').trim();
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
+    const refInput = String(body.referralCode || '').trim().toUpperCase();
     if (!name || !email.includes('@') || password.length < 6) {
       throw new Error('Valid name, email aur kam se kam 6-char password daalein.');
     }
     if (db.users.some((u) => u.email.toLowerCase() === email)) {
       throw new Error('Ye email already registered hai. Login karein!');
     }
+    const referrer = refInput
+      ? db.users.find((u) => (u.referralCode || '').toUpperCase() === refInput) || null
+      : null;
     const newUser = {
       id: `usr-${Date.now()}`,
       name,
@@ -326,9 +353,23 @@ async function localRequest(path, options = {}) {
       tier: 'free',
       isPro: false,
       isProPlus: false,
+      deviceId,
+      referralCode: generateLocalReferralCode(name),
+      referralCount: 0,
+      referredBy: referrer ? referrer.id : null,
       passHash: await sha256Hex(password),
       createdAt: new Date().toISOString(),
     };
+    if (referrer && referrer.deviceId !== deviceId) {
+      referrer.referralCount = Number(referrer.referralCount || 0) + 1;
+      if (referrer.referralCount >= 3 && referrer.referralCount % 3 === 0) {
+        const baseMs =
+          referrer.proExpiresAt && new Date(referrer.proExpiresAt).getTime() > Date.now()
+            ? new Date(referrer.proExpiresAt).getTime()
+            : Date.now();
+        referrer.proExpiresAt = new Date(baseMs + 7 * 24 * 60 * 60 * 1000).toISOString();
+      }
+    }
     db.users.push(newUser);
     saveLocalDb(db);
     return { token: `local:${newUser.id}`, user: sanitize(newUser), settings: db.settings };

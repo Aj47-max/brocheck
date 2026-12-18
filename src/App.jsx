@@ -433,6 +433,7 @@ export default function App() {
         )}
         {activeTab === 'wrapped' && (
           <WrappedTab
+            authUser={authUser}
             profile={effectiveProfile}
             settings={settings}
             expenses={state.expenses}
