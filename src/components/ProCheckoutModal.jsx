@@ -1,22 +1,36 @@
 import React, { useEffect, useState } from 'react';
-import { Copy, ExternalLink, CheckCircle2, Clock, Sparkles, QrCode } from 'lucide-react';
+import { Copy, ExternalLink, CheckCircle2, Clock, Sparkles, QrCode, Vote } from 'lucide-react';
 import { api } from '../data/api';
 import { buildUpiLink, formatINR } from '../data/storage';
 
-export function ProCheckoutModal({ user, settings, onClose, onRequireAuth, onPaymentSubmitted, showToast }) {
-  const [plan, setPlan] = useState('monthly');
+export function ProCheckoutModal({
+  user,
+  settings,
+  initialPlan = 'pro_plus',
+  onClose,
+  onRequireAuth,
+  onPaymentSubmitted,
+  showToast,
+}) {
+  const [plan, setPlan] = useState(initialPlan);
   const [showQr, setShowQr] = useState(false);
   const [utr, setUtr] = useState('');
   const [myPayments, setMyPayments] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
-  const amount = plan === 'quarterly' ? settings.proPriceQuarterly : settings.proPriceMonthly;
+  const amount =
+    plan === 'pro_plus'
+      ? settings.proPlusPrice || 499
+      : plan === 'quarterly'
+        ? settings.proPriceQuarterly
+        : settings.proPriceMonthly;
+
   const upiLink = buildUpiLink(
     settings.merchantUpiId,
     settings.merchantName,
     amount,
-    `BroCheck Pro (${plan})`
+    plan === 'pro_plus' ? 'BroCheck Premium+ (499)' : `BroCheck Pro (${plan})`
   );
 
   useEffect(() => {
@@ -46,7 +60,7 @@ export function ProCheckoutModal({ user, settings, onClose, onRequireAuth, onPay
       const res = await api.submitPayment({ plan, utr });
       setMyPayments((prev) => [res.payment, ...prev]);
       setUtr('');
-      showToast('Payment submitted! Admin approval ke baad Pro unlock ho jayega ✅');
+      showToast('Payment submitted! Admin approval ke baad plan unlock ho jayega ✅');
       onPaymentSubmitted();
     } catch (err) {
       setError(err.message);
@@ -59,20 +73,20 @@ export function ProCheckoutModal({ user, settings, onClose, onRequireAuth, onPay
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal-sheet checkout-sheet" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h3>BroCheck Pro UPI Pay 👑</h3>
+          <h3>BroCheck Plans &amp; UPI Pay 👑</h3>
           <button type="button" className="close-x" onClick={onClose}>
             ✕
           </button>
         </div>
 
-        {/* Plan Switcher */}
-        <div className="plan-grid">
+        {/* 3-Tier Plan Switcher */}
+        <div className="plan-grid-3">
           <button
             type="button"
             className={`plan-card ${plan === 'monthly' ? 'active' : ''}`}
             onClick={() => setPlan('monthly')}
           >
-            <span>1 Month Pro</span>
+            <span>Pro 1M</span>
             <strong>{formatINR(settings.proPriceMonthly)}</strong>
           </button>
           <button
@@ -80,10 +94,27 @@ export function ProCheckoutModal({ user, settings, onClose, onRequireAuth, onPay
             className={`plan-card ${plan === 'quarterly' ? 'active' : ''}`}
             onClick={() => setPlan('quarterly')}
           >
-            <span>3 Months Saver</span>
+            <span>Pro 3M</span>
             <strong>{formatINR(settings.proPriceQuarterly)}</strong>
           </button>
+          <button
+            type="button"
+            className={`plan-card plus ${plan === 'pro_plus' ? 'active' : ''}`}
+            onClick={() => setPlan('pro_plus')}
+          >
+            <span>Premium+ 🗳️</span>
+            <strong>{formatINR(settings.proPlusPrice || 499)}</strong>
+          </button>
         </div>
+
+        {plan === 'pro_plus' && (
+          <div className="plus-highlight-box">
+            <Vote size={15} />
+            <span>
+              <b>Premium+ ({formatINR(settings.proPlusPrice || 499)}):</b> School/College Elections host karein, Share Code banayein &amp; 1-Device Anti-Fake Voting + All Pro Perks!
+            </span>
+          </div>
+        )}
 
         {/* Clean UPI Direct Pay Box + Optional QR */}
         <div className="upi-pay-box" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
@@ -152,7 +183,7 @@ export function ProCheckoutModal({ user, settings, onClose, onRequireAuth, onPay
             {myPayments.slice(0, 3).map((p) => (
               <div key={p.id} className="my-pay-row">
                 <div>
-                  <strong>{formatINR(p.amount)}</strong> • <span>UTR: {p.utr}</span>
+                  <strong>{formatINR(p.amount)}</strong> ({p.plan === 'pro_plus' ? 'Premium+' : p.plan}) • <span>UTR: {p.utr}</span>
                 </div>
                 <span className={`pay-status ${p.status}`}>
                   {p.status === 'approved' ? (

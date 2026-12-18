@@ -1,6 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
   readDb,
@@ -10,6 +11,7 @@ import {
   signToken,
   verifyToken,
   sanitizeUser,
+  sanitizeElectionForUser,
 } from './server/store.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -64,10 +66,18 @@ function getAuthUser(req, db) {
   return db.users.find((u) => u.id === decoded.id) || null;
 }
 
+function getDeviceId(req, body = {}) {
+  return String(req.headers['x-device-id'] || body.deviceId || '').trim();
+}
+
+function generateJoinCode() {
+  return 'BC' + crypto.randomBytes(2).toString('hex').toUpperCase();
+}
+
 async function handleApi(req, res, pathname) {
   const db = readDb();
 
-  // Public config (Merchant UPI + Pro pricing)
+  // Public config (Merchant UPI + Pro & Premium+ pricing)
   if (req.method === 'GET' && pathname === '/api/config') {
     return sendJson(res, 200, { settings: db.settings });
   }
@@ -91,7 +101,9 @@ async function handleApi(req, res, pathname) {
       name,
       email,
       role: 'customer',
+      tier: 'free',
       isPro: false,
+      isProPlus: false,
       passwordHash: hashPassword(password),
       createdAt: new Date().toISOString(),
     };
@@ -107,7 +119,7 @@ async function handleApi(req, res, pathname) {
     const body = await readBody(req);
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
-    const expectedRole = body.role; // optional 'admin' | 'customer'
+    const expectedRole = body.role;
 
     const user = db.users.find((u) => u.email.toLowerCase() === email);
     if (!user || !verifyPassword(password, user.passwordHash)) {
@@ -128,15 +140,25 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { user: sanitizeUser(user), settings: db.settings });
   }
 
-  // Customer submits UPI subscription payment UTR
+  // Customer submits UPI subscription payment UTR (Pro or Premium+)
   if (req.method === 'POST' && pathname === '/api/payments/submit') {
     const user = getAuthUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Pehle Customer Login karein.' });
 
     const body = await readBody(req);
     const utr = String(body.utr || '').trim();
-    const plan = body.plan === 'quarterly' ? 'quarterly' : 'monthly';
-    const amount = plan === 'quarterly' ? db.settings.proPriceQuarterly : db.settings.proPriceMonthly;
+    const plan =
+      body.plan === 'pro_plus'
+        ? 'pro_plus'
+        : body.plan === 'quarterly'
+          ? 'quarterly'
+          : 'monthly';
+    const amount =
+      plan === 'pro_plus'
+        ? db.settings.proPlusPrice || 499
+        : plan === 'quarterly'
+          ? db.settings.proPriceQuarterly
+          : db.settings.proPriceMonthly;
 
     if (utr.length < 6) {
       return sendJson(res, 400, { error: 'Valid UPI Transaction / UTR ID (min 6 chars) daalein.' });
@@ -164,7 +186,157 @@ async function handleApi(req, res, pathname) {
     const user = getAuthUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
     const myPayments = db.payments.filter((p) => p.userId === user.id);
-    return sendJson(res, 200, { payments: myPayments, isPro: user.isPro });
+    return sendJson(res, 200, {
+      payments: myPayments,
+      isPro: user.isPro,
+      isProPlus: Boolean(user.isProPlus || user.tier === 'pro_plus'),
+    });
+  }
+
+  // Elections: List all elections
+  if (req.method === 'GET' && pathname === '/api/elections') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const deviceId = getDeviceId(req);
+    const elections = (db.elections || []).map((e) => sanitizeElectionForUser(e, user.id, deviceId));
+    return sendJson(res, 200, { elections });
+  }
+
+  // Elections: Find by Join Code
+  const codeMatch = pathname.match(/^\/api\/elections\/code\/([^/]+)$/);
+  if (req.method === 'GET' && codeMatch) {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const code = decodeURIComponent(codeMatch[1]).trim().toUpperCase();
+    const deviceId = getDeviceId(req);
+    const election = (db.elections || []).find((e) => e.joinCode.toUpperCase() === code);
+    if (!election) return sendJson(res, 404, { error: `Election code "${code}" nahi mila!` });
+    return sendJson(res, 200, { election: sanitizeElectionForUser(election, user.id, deviceId) });
+  }
+
+  // Elections: Create new College/School Election (Requires Premium+ ₹499 or Admin)
+  if (req.method === 'POST' && pathname === '/api/elections') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const safe = sanitizeUser(user);
+    if (!safe.isProPlus && safe.role !== 'admin') {
+      return sendJson(res, 403, { error: 'Election host karne ke liye Premium+ (₹499) chahiye!' });
+    }
+
+    const body = await readBody(req);
+    const title = String(body.title || '').trim();
+    const orgName = String(body.orgName || '').trim();
+    const position = String(body.position || '').trim();
+    const rawCandidates = Array.isArray(body.candidates) ? body.candidates : [];
+
+    const candidates = rawCandidates
+      .map((c, idx) => ({
+        id: `cand-${Date.now()}-${idx}`,
+        name: String(c.name || '').trim(),
+        badge: String(c.badge || 'Independent').trim(),
+        tagline: String(c.tagline || 'Vote for positive campus change!').trim(),
+        emoji: String(c.emoji || '🎓').trim(),
+        votes: 0,
+      }))
+      .filter((c) => c.name.length > 0);
+
+    if (!title || candidates.length < 2) {
+      return sendJson(res, 400, { error: 'Election title aur kam se kam 2 candidates daalein.' });
+    }
+
+    let joinCode = generateJoinCode();
+    while (db.elections.some((e) => e.joinCode === joinCode)) {
+      joinCode = generateJoinCode();
+    }
+
+    const election = {
+      id: `elec-${Date.now()}`,
+      joinCode,
+      title,
+      orgName: orgName || 'Campus Election',
+      position: position || 'Representative',
+      createdById: user.id,
+      createdByName: user.name,
+      isOpen: true,
+      createdAt: new Date().toISOString(),
+      votedUserIds: [],
+      votedDeviceIds: [],
+      receiptsByUser: {},
+      candidates,
+    };
+
+    db.elections.unshift(election);
+    writeDb(db);
+    const deviceId = getDeviceId(req, body);
+    return sendJson(res, 201, { election: sanitizeElectionForUser(election, user.id, deviceId) });
+  }
+
+  // Elections: Cast Vote (1 Account + 1 Mobile Device = Strictly 1 Vote)
+  const voteMatch = pathname.match(/^\/api\/elections\/([^/]+)\/vote$/);
+  if (req.method === 'POST' && voteMatch) {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Vote karne ke liye login zaroori hai.' });
+
+    const body = await readBody(req);
+    const deviceId = getDeviceId(req, body);
+    const candidateId = String(body.candidateId || '');
+
+    if (!deviceId) {
+      return sendJson(res, 400, { error: 'Device verification missing.' });
+    }
+
+    const election = (db.elections || []).find((e) => e.id === voteMatch[1]);
+    if (!election) return sendJson(res, 404, { error: 'Election not found' });
+    if (!election.isOpen) return sendJson(res, 400, { error: 'Voting band ho chuki hai.' });
+
+    election.votedUserIds = election.votedUserIds || [];
+    election.votedDeviceIds = election.votedDeviceIds || [];
+    election.receiptsByUser = election.receiptsByUser || {};
+
+    if (election.votedUserIds.includes(user.id)) {
+      return sendJson(res, 409, { error: 'Aapka account pehle hi is election mein vote kar chuka hai!' });
+    }
+    if (election.votedDeviceIds.includes(deviceId)) {
+      return sendJson(res, 409, {
+        error: 'Anti-Fake Vote Guard: Is mobile device se pehle hi 1 vote pad chuka hai!',
+      });
+    }
+
+    const candidate = election.candidates.find((c) => c.id === candidateId);
+    if (!candidate) return sendJson(res, 404, { error: 'Candidate not found' });
+
+    candidate.votes = Number(candidate.votes || 0) + 1;
+    election.votedUserIds.push(user.id);
+    election.votedDeviceIds.push(deviceId);
+
+    const receiptCode = 'BC-' + crypto.randomBytes(2).toString('hex').toUpperCase();
+    election.receiptsByUser[user.id] = {
+      candidateId: candidate.id,
+      receiptCode,
+      votedAt: new Date().toISOString(),
+    };
+
+    writeDb(db);
+    return sendJson(res, 200, {
+      election: sanitizeElectionForUser(election, user.id, deviceId),
+      receiptCode,
+    });
+  }
+
+  // Elections: Open/Close voting (Admin or Creator)
+  const toggleElecMatch = pathname.match(/^\/api\/elections\/([^/]+)\/toggle$/);
+  if (req.method === 'POST' && toggleElecMatch) {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
+    const election = (db.elections || []).find((e) => e.id === toggleElecMatch[1]);
+    if (!election) return sendJson(res, 404, { error: 'Election not found' });
+    if (user.role !== 'admin' && election.createdById !== user.id) {
+      return sendJson(res, 403, { error: 'Sirf Admin ya Election Creator ise change kar sakta hai.' });
+    }
+    election.isOpen = !election.isOpen;
+    writeDb(db);
+    const deviceId = getDeviceId(req);
+    return sendJson(res, 200, { election: sanitizeElectionForUser(election, user.id, deviceId) });
   }
 
   // Admin: Overview
@@ -181,9 +353,11 @@ async function handleApi(req, res, pathname) {
       settings: db.settings,
       customers,
       payments: db.payments,
+      electionsCount: (db.elections || []).length,
       stats: {
         totalCustomers: customers.length,
         proCustomers: customers.filter((c) => c.isPro).length,
+        proPlusCustomers: customers.filter((c) => c.isProPlus).length,
         pendingPayments: db.payments.filter((p) => p.status === 'pending').length,
         totalRevenue,
       },
@@ -200,6 +374,7 @@ async function handleApi(req, res, pathname) {
     const merchantName = String(body.merchantName || '').trim();
     const proPriceMonthly = Math.max(1, Number(body.proPriceMonthly) || db.settings.proPriceMonthly);
     const proPriceQuarterly = Math.max(1, Number(body.proPriceQuarterly) || db.settings.proPriceQuarterly);
+    const proPlusPrice = Math.max(1, Number(body.proPlusPrice) || db.settings.proPlusPrice || 499);
 
     if (!merchantUpiId.includes('@')) {
       return sendJson(res, 400, { error: 'Valid UPI ID daalein (jaise name@okicici ya number@ybl)' });
@@ -210,6 +385,7 @@ async function handleApi(req, res, pathname) {
       merchantName: merchantName || db.settings.merchantName,
       proPriceMonthly,
       proPriceQuarterly,
+      proPlusPrice,
     };
     writeDb(db);
     return sendJson(res, 200, { settings: db.settings });
@@ -233,23 +409,35 @@ async function handleApi(req, res, pathname) {
 
     if (action === 'approved') {
       const targetUser = db.users.find((u) => u.id === payment.userId);
-      if (targetUser) targetUser.isPro = true;
+      if (targetUser) {
+        targetUser.isPro = true;
+        if (payment.plan === 'pro_plus') {
+          targetUser.isProPlus = true;
+          targetUser.tier = 'pro_plus';
+        } else if (targetUser.tier !== 'pro_plus') {
+          targetUser.tier = 'pro';
+        }
+      }
     }
 
     writeDb(db);
     return sendJson(res, 200, { payment });
   }
 
-  // Admin: Toggle Customer Pro manually
-  const toggleMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/toggle-pro$/);
-  if (req.method === 'POST' && toggleMatch) {
+  // Admin: Set Customer Tier (free | pro | pro_plus)
+  const tierMatch = pathname.match(/^\/api\/admin\/users\/([^/]+)\/tier$/);
+  if (req.method === 'POST' && tierMatch) {
     const user = getAuthUser(req, db);
     if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
 
-    const target = db.users.find((u) => u.id === toggleMatch[1] && u.role !== 'admin');
+    const target = db.users.find((u) => u.id === tierMatch[1] && u.role !== 'admin');
     if (!target) return sendJson(res, 404, { error: 'Customer not found' });
 
-    target.isPro = !target.isPro;
+    const body = await readBody(req);
+    const tier = ['free', 'pro', 'pro_plus'].includes(body.tier) ? body.tier : 'free';
+    target.tier = tier;
+    target.isPro = tier === 'pro' || tier === 'pro_plus';
+    target.isProPlus = tier === 'pro_plus';
     writeDb(db);
     return sendJson(res, 200, { user: sanitizeUser(target) });
   }

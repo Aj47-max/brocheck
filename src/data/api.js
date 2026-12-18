@@ -1,8 +1,9 @@
 const TOKEN_KEY = 'brocheck_auth_token';
-const LOCAL_DB_KEY = 'brocheck_standalone_db_v1';
+const DEVICE_KEY = 'brocheck_device_id';
+const LOCAL_DB_KEY = 'brocheck_standalone_db_v2';
 const ADMIN_EMAIL = 'gojiyaarjun47@yahoo.com';
 const ADMIN_SHA256 = '164b2561b9dcf317a3707d004fc53a32a9ea691ab42d12843f092efad131cc07';
-const DEMO_SHA256 = 'a61e8c66f244890773b2f6c74a4483d2c79d69bb4ef39e9df16e4fd1d6c5d72a'; // computed below dynamically if needed
+const DEMO_SHA256 = 'a61e8c66f244890773b2f6c74a4483d2c79d69bb4ef39e9df16e4fd1d6c5d72a';
 
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
@@ -14,6 +15,18 @@ export function setStoredToken(token) {
   } else {
     localStorage.removeItem(TOKEN_KEY);
   }
+}
+
+export function getDeviceId() {
+  let id = localStorage.getItem(DEVICE_KEY);
+  if (!id) {
+    const rand =
+      window.crypto?.randomUUID?.() ||
+      `dev-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    id = rand;
+    localStorage.setItem(DEVICE_KEY, id);
+  }
+  return id;
 }
 
 function isStandaloneMode() {
@@ -31,6 +44,49 @@ async function sha256Hex(text) {
   return text;
 }
 
+function createDefaultLocalElection() {
+  return {
+    id: 'elec-campus-demo',
+    joinCode: 'CAMPUS1',
+    title: 'College Tech Fest & CR Election',
+    orgName: 'National Campus Demo',
+    position: 'Student Council President',
+    createdById: 'usr-admin-1',
+    createdByName: 'Arjun Gojiya',
+    isOpen: true,
+    createdAt: new Date().toISOString(),
+    votedUserIds: [],
+    votedDeviceIds: [],
+    receiptsByUser: {},
+    candidates: [
+      {
+        id: 'cand-1',
+        name: 'Kabir Mehta',
+        badge: 'TY BCA • Tech',
+        tagline: 'Free Wi-Fi upgrade, coding hackathons & night canteen!',
+        emoji: '🚀',
+        votes: 14,
+      },
+      {
+        id: 'cand-2',
+        name: 'Ananya Patel',
+        badge: 'SY BCom • Cultural',
+        tagline: 'Biggest Annual Fest, DJ Night & Sports League!',
+        emoji: '🎤',
+        votes: 18,
+      },
+      {
+        id: 'cand-3',
+        name: 'Devansh Joshi',
+        badge: 'TY BSc • Sports',
+        tagline: 'New cricket turf slots & exam break lounge!',
+        emoji: '🏆',
+        votes: 9,
+      },
+    ],
+  };
+}
+
 function loadLocalDb() {
   try {
     const raw = localStorage.getItem(LOCAL_DB_KEY);
@@ -44,6 +100,7 @@ function loadLocalDb() {
       merchantName: 'A. J • BroCheck',
       proPriceMonthly: 29,
       proPriceQuarterly: 79,
+      proPlusPrice: 499,
     },
     users: [
       {
@@ -51,7 +108,9 @@ function loadLocalDb() {
         name: 'Arjun Gojiya',
         email: ADMIN_EMAIL,
         role: 'admin',
+        tier: 'pro_plus',
         isPro: true,
+        isProPlus: true,
         passHash: ADMIN_SHA256,
         createdAt: new Date().toISOString(),
       },
@@ -60,13 +119,16 @@ function loadLocalDb() {
         name: 'Rohan Sharma',
         email: 'rohan@brocheck.in',
         role: 'customer',
+        tier: 'free',
         isPro: false,
+        isProPlus: false,
         demoPlainHint: 'Demo1234!',
         passHash: DEMO_SHA256,
         createdAt: new Date().toISOString(),
       },
     ],
     payments: [],
+    elections: [createDefaultLocalElection()],
   };
   localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(initial));
   return initial;
@@ -79,7 +141,36 @@ function saveLocalDb(db) {
 function sanitize(u) {
   if (!u) return null;
   const { passHash, demoPlainHint, ...safe } = u;
-  return safe;
+  const tier = safe.tier || (safe.isProPlus ? 'pro_plus' : safe.isPro ? 'pro' : 'free');
+  return {
+    ...safe,
+    tier,
+    isPro: Boolean(safe.isPro || tier === 'pro' || tier === 'pro_plus' || safe.role === 'admin'),
+    isProPlus: Boolean(safe.isProPlus || tier === 'pro_plus' || safe.role === 'admin'),
+  };
+}
+
+function sanitizeElection(election, userId, deviceId) {
+  const userReceipt = userId ? election.receiptsByUser?.[userId] : null;
+  const votedByUser = Boolean(userId && election.votedUserIds?.includes(userId));
+  const votedByDevice = Boolean(deviceId && election.votedDeviceIds?.includes(deviceId));
+  const totalVotes = (election.candidates || []).reduce((s, c) => s + Number(c.votes || 0), 0);
+  return {
+    id: election.id,
+    joinCode: election.joinCode,
+    title: election.title,
+    orgName: election.orgName,
+    position: election.position,
+    createdById: election.createdById,
+    createdByName: election.createdByName,
+    isOpen: election.isOpen,
+    createdAt: election.createdAt,
+    candidates: election.candidates,
+    totalVotes,
+    hasVoted: votedByUser || votedByDevice,
+    votedCandidateId: userReceipt?.candidateId || null,
+    receiptCode: userReceipt?.receiptCode || (votedByDevice ? 'DEVICE-LOCKED' : null),
+  };
 }
 
 function getLocalSessionUser(db) {
@@ -92,6 +183,7 @@ function getLocalSessionUser(db) {
 async function localRequest(path, options = {}) {
   const db = loadLocalDb();
   const body = options.body ? JSON.parse(options.body) : {};
+  const deviceId = getDeviceId();
 
   if (path === '/api/config') {
     return { settings: db.settings };
@@ -112,7 +204,9 @@ async function localRequest(path, options = {}) {
       name,
       email,
       role: 'customer',
+      tier: 'free',
       isPro: false,
+      isProPlus: false,
       passHash: await sha256Hex(password),
       createdAt: new Date().toISOString(),
     };
@@ -147,8 +241,14 @@ async function localRequest(path, options = {}) {
     if (!user) throw new Error('Pehle Customer Login karein.');
     const utr = String(body.utr || '').trim();
     if (utr.length < 6) throw new Error('Valid UPI Transaction / UTR ID daalein.');
-    const plan = body.plan === 'quarterly' ? 'quarterly' : 'monthly';
-    const amount = plan === 'quarterly' ? db.settings.proPriceQuarterly : db.settings.proPriceMonthly;
+    const plan =
+      body.plan === 'pro_plus' ? 'pro_plus' : body.plan === 'quarterly' ? 'quarterly' : 'monthly';
+    const amount =
+      plan === 'pro_plus'
+        ? db.settings.proPlusPrice || 499
+        : plan === 'quarterly'
+          ? db.settings.proPriceQuarterly
+          : db.settings.proPriceMonthly;
     const payment = {
       id: `pay-${Date.now()}`,
       userId: user.id,
@@ -169,7 +269,114 @@ async function localRequest(path, options = {}) {
   if (path === '/api/payments/my') {
     const user = getLocalSessionUser(db);
     if (!user) throw new Error('Unauthorized');
-    return { payments: db.payments.filter((p) => p.userId === user.id), isPro: user.isPro };
+    const safe = sanitize(user);
+    return {
+      payments: db.payments.filter((p) => p.userId === user.id),
+      isPro: safe.isPro,
+      isProPlus: safe.isProPlus,
+    };
+  }
+
+  if (path === '/api/elections' && (!options.method || options.method === 'GET')) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    return {
+      elections: (db.elections || []).map((e) => sanitizeElection(e, user.id, deviceId)),
+    };
+  }
+
+  const codeMatch = path.match(/^\/api\/elections\/code\/([^/]+)$/);
+  if (codeMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const code = decodeURIComponent(codeMatch[1]).trim().toUpperCase();
+    const elec = (db.elections || []).find((e) => e.joinCode.toUpperCase() === code);
+    if (!elec) throw new Error(`Election code "${code}" nahi mila!`);
+    return { election: sanitizeElection(elec, user.id, deviceId) };
+  }
+
+  if (path === '/api/elections' && options.method === 'POST') {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const safe = sanitize(user);
+    if (!safe.isProPlus && safe.role !== 'admin') {
+      throw new Error('Election host karne ke liye Premium+ (₹499) chahiye!');
+    }
+    const candidates = (body.candidates || [])
+      .map((c, idx) => ({
+        id: `cand-${Date.now()}-${idx}`,
+        name: String(c.name || '').trim(),
+        badge: String(c.badge || 'Independent').trim(),
+        tagline: String(c.tagline || 'Vote for positive campus change!').trim(),
+        emoji: String(c.emoji || '🎓').trim(),
+        votes: 0,
+      }))
+      .filter((c) => c.name.length > 0);
+    if (!body.title || candidates.length < 2) {
+      throw new Error('Election title aur kam se kam 2 candidates daalein.');
+    }
+    const joinCode = 'BC' + Math.random().toString(16).slice(2, 6).toUpperCase();
+    const elec = {
+      id: `elec-${Date.now()}`,
+      joinCode,
+      title: String(body.title).trim(),
+      orgName: String(body.orgName || 'Campus Election').trim(),
+      position: String(body.position || 'Representative').trim(),
+      createdById: user.id,
+      createdByName: user.name,
+      isOpen: true,
+      createdAt: new Date().toISOString(),
+      votedUserIds: [],
+      votedDeviceIds: [],
+      receiptsByUser: {},
+      candidates,
+    };
+    db.elections = db.elections || [];
+    db.elections.unshift(elec);
+    saveLocalDb(db);
+    return { election: sanitizeElection(elec, user.id, deviceId) };
+  }
+
+  const voteMatch = path.match(/^\/api\/elections\/([^/]+)\/vote$/);
+  if (voteMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Vote karne ke liye login zaroori hai.');
+    const elec = (db.elections || []).find((e) => e.id === voteMatch[1]);
+    if (!elec) throw new Error('Election not found');
+    if (!elec.isOpen) throw new Error('Voting band ho chuki hai.');
+    if (elec.votedUserIds.includes(user.id)) {
+      throw new Error('Aapka account pehle hi is election mein vote kar chuka hai!');
+    }
+    if (elec.votedDeviceIds.includes(deviceId)) {
+      throw new Error('Anti-Fake Vote Guard: Is mobile device se pehle hi 1 vote pad chuka hai!');
+    }
+    const cand = elec.candidates.find((c) => c.id === body.candidateId);
+    if (!cand) throw new Error('Candidate not found');
+    cand.votes += 1;
+    elec.votedUserIds.push(user.id);
+    elec.votedDeviceIds.push(deviceId);
+    const receiptCode = 'BC-' + Math.random().toString(16).slice(2, 6).toUpperCase();
+    elec.receiptsByUser[user.id] = {
+      candidateId: cand.id,
+      receiptCode,
+      votedAt: new Date().toISOString(),
+    };
+    saveLocalDb(db);
+    return { election: sanitizeElection(elec, user.id, deviceId), receiptCode };
+  }
+
+  const toggleElecMatch = path.match(/^\/api\/elections\/([^/]+)\/toggle$/);
+  if (toggleElecMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Unauthorized');
+    const elec = (db.elections || []).find((e) => e.id === toggleElecMatch[1]);
+    if (!elec) throw new Error('Election not found');
+    if (user.role !== 'admin' && elec.createdById !== user.id) {
+      throw new Error('Sirf Admin ya Creator ise change kar sakta hai.');
+    }
+    elec.isOpen = !elec.isOpen;
+    saveLocalDb(db);
+    return { election: sanitizeElection(elec, user.id, deviceId) };
   }
 
   if (path === '/api/admin/overview') {
@@ -183,9 +390,11 @@ async function localRequest(path, options = {}) {
       settings: db.settings,
       customers,
       payments: db.payments,
+      electionsCount: (db.elections || []).length,
       stats: {
         totalCustomers: customers.length,
         proCustomers: customers.filter((c) => c.isPro).length,
+        proPlusCustomers: customers.filter((c) => c.isProPlus).length,
         pendingPayments: db.payments.filter((p) => p.status === 'pending').length,
         totalRevenue,
       },
@@ -202,6 +411,7 @@ async function localRequest(path, options = {}) {
       merchantName: String(body.merchantName || '').trim() || db.settings.merchantName,
       proPriceMonthly: Math.max(1, Number(body.proPriceMonthly) || db.settings.proPriceMonthly),
       proPriceQuarterly: Math.max(1, Number(body.proPriceQuarterly) || db.settings.proPriceQuarterly),
+      proPlusPrice: Math.max(1, Number(body.proPlusPrice) || db.settings.proPlusPrice || 499),
     };
     saveLocalDb(db);
     return { settings: db.settings };
@@ -216,19 +426,30 @@ async function localRequest(path, options = {}) {
     payment.status = body.action === 'approve' ? 'approved' : 'rejected';
     if (payment.status === 'approved') {
       const target = db.users.find((u) => u.id === payment.userId);
-      if (target) target.isPro = true;
+      if (target) {
+        target.isPro = true;
+        if (payment.plan === 'pro_plus') {
+          target.isProPlus = true;
+          target.tier = 'pro_plus';
+        } else if (target.tier !== 'pro_plus') {
+          target.tier = 'pro';
+        }
+      }
     }
     saveLocalDb(db);
     return { payment };
   }
 
-  const toggleMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/toggle-pro$/);
-  if (toggleMatch) {
+  const tierMatch = path.match(/^\/api\/admin\/users\/([^/]+)\/tier$/);
+  if (tierMatch) {
     const user = getLocalSessionUser(db);
     if (!user || user.role !== 'admin') throw new Error('Admin access required');
-    const target = db.users.find((u) => u.id === toggleMatch[1] && u.role !== 'admin');
+    const target = db.users.find((u) => u.id === tierMatch[1] && u.role !== 'admin');
     if (!target) throw new Error('Customer not found');
-    target.isPro = !target.isPro;
+    const tier = ['free', 'pro', 'pro_plus'].includes(body.tier) ? body.tier : 'free';
+    target.tier = tier;
+    target.isPro = tier === 'pro' || tier === 'pro_plus';
+    target.isProPlus = tier === 'pro_plus';
     saveLocalDb(db);
     return { user: sanitize(target) };
   }
@@ -243,6 +464,7 @@ async function request(path, options = {}) {
   const token = getStoredToken();
   const headers = {
     'Content-Type': 'application/json',
+    'X-Device-Id': getDeviceId(),
     ...(options.headers || {}),
   };
   if (token) {
@@ -264,11 +486,22 @@ export const api = {
   submitPayment: (payload) =>
     request('/api/payments/submit', { method: 'POST', body: JSON.stringify(payload) }),
   myPayments: () => request('/api/payments/my'),
+  getElections: () => request('/api/elections'),
+  findElectionByCode: (code) => request(`/api/elections/code/${encodeURIComponent(code)}`),
+  createElection: (payload) =>
+    request('/api/elections', { method: 'POST', body: JSON.stringify(payload) }),
+  castVote: (electionId, candidateId) =>
+    request(`/api/elections/${electionId}/vote`, {
+      method: 'POST',
+      body: JSON.stringify({ candidateId, deviceId: getDeviceId() }),
+    }),
+  toggleElection: (electionId) =>
+    request(`/api/elections/${electionId}/toggle`, { method: 'POST' }),
   adminOverview: () => request('/api/admin/overview'),
   updateAdminSettings: (payload) =>
     request('/api/admin/settings', { method: 'POST', body: JSON.stringify(payload) }),
   reviewPayment: (id, action) =>
     request(`/api/admin/payments/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
-  toggleUserPro: (id) =>
-    request(`/api/admin/users/${id}/toggle-pro`, { method: 'POST' }),
+  setUserTier: (id, tier) =>
+    request(`/api/admin/users/${id}/tier`, { method: 'POST', body: JSON.stringify({ tier }) }),
 };

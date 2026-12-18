@@ -20,6 +20,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
   const [merchantName, setMerchantName] = useState('');
   const [proPriceMonthly, setProPriceMonthly] = useState('29');
   const [proPriceQuarterly, setProPriceQuarterly] = useState('79');
+  const [proPlusPrice, setProPlusPrice] = useState('499');
   const [saving, setSaving] = useState(false);
 
   const loadData = useCallback(async () => {
@@ -31,6 +32,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
       setMerchantName(data.settings.merchantName || '');
       setProPriceMonthly(String(data.settings.proPriceMonthly || 29));
       setProPriceQuarterly(String(data.settings.proPriceQuarterly || 79));
+      setProPlusPrice(String(data.settings.proPlusPrice || 499));
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -51,9 +53,10 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
         merchantName,
         proPriceMonthly: Number(proPriceMonthly),
         proPriceQuarterly: Number(proPriceQuarterly),
+        proPlusPrice: Number(proPlusPrice),
       });
       onSettingsUpdated(res.settings);
-      showToast('Merchant UPI & Pricing updated ✅');
+      showToast('Merchant UPI & Plan Prices updated ✅');
       loadData();
     } catch (err) {
       showToast(err.message);
@@ -65,17 +68,17 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
   async function handleReview(id, action) {
     try {
       await api.reviewPayment(id, action);
-      showToast(action === 'approve' ? 'Payment approved! Customer is now PRO 👑' : 'Payment rejected');
+      showToast(action === 'approve' ? 'Payment approved! Customer plan upgraded 👑' : 'Payment rejected');
       loadData();
     } catch (err) {
       showToast(err.message);
     }
   }
 
-  async function handleTogglePro(userId) {
+  async function handleTierChange(userId, tier) {
     try {
-      await api.toggleUserPro(userId);
-      showToast('Customer Pro status updated');
+      await api.setUserTier(userId, tier);
+      showToast(`Customer plan set to ${tier.toUpperCase()}`);
       loadData();
     } catch (err) {
       showToast(err.message);
@@ -119,9 +122,11 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
           </div>
           <div className="kpi-box">
             <span className="kpi-label">
-              <Crown size={13} /> Pro Users
+              <Crown size={13} /> Pro / Pro+
             </span>
-            <strong>{stats.proCustomers || 0}</strong>
+            <strong>
+              {stats.proCustomers || 0} / {stats.proPlusCustomers || 0}
+            </strong>
           </div>
           <div className="kpi-box">
             <span className="kpi-label">
@@ -136,11 +141,11 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
       <section className="admin-panel-card">
         <div className="section-head">
           <h3>
-            <ShieldCheck size={16} className="lime-icon" /> Apna UPI ID &amp; Pro Price Set Karein
+            <ShieldCheck size={16} className="lime-icon" /> Apna UPI ID &amp; Plan Prices
           </h3>
         </div>
         <p className="muted-sub">
-          Customers subscription lene par isi UPI ID / QR par payment bhejenge.
+          Customers Pro ya Premium+ (Election Hosting) lene par isi UPI par pay karenge.
         </p>
 
         <form onSubmit={handleSaveUpi} className="stack-form" style={{ marginTop: 12 }}>
@@ -150,7 +155,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
               type="text"
               value={merchantUpiId}
               onChange={(e) => setMerchantUpiId(e.target.value)}
-              placeholder="e.g. arjungojiya@okicici"
+              placeholder="e.g. ahirarjun47-8@oksbi"
               required
             />
           </label>
@@ -160,12 +165,12 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
               type="text"
               value={merchantName}
               onChange={(e) => setMerchantName(e.target.value)}
-              placeholder="Arjun Gojiya • BroCheck"
+              placeholder="A. J • BroCheck"
             />
           </label>
-          <div className="two-col-inputs">
+          <div className="three-col-inputs">
             <label>
-              <span>Monthly Price (₹)</span>
+              <span>Pro 1M (₹)</span>
               <input
                 type="number"
                 min="1"
@@ -174,12 +179,21 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
               />
             </label>
             <label>
-              <span>3-Month Price (₹)</span>
+              <span>Pro 3M (₹)</span>
               <input
                 type="number"
                 min="1"
                 value={proPriceQuarterly}
                 onChange={(e) => setProPriceQuarterly(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Premium+ (₹)</span>
+              <input
+                type="number"
+                min="1"
+                value={proPlusPrice}
+                onChange={(e) => setProPlusPrice(e.target.value)}
               />
             </label>
           </div>
@@ -213,7 +227,8 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
                   </div>
                 </div>
                 <div className="utr-line">
-                  Plan: <b>{p.plan}</b> • UTR: <code>{p.utr}</code>
+                  Plan: <b>{p.plan === 'pro_plus' ? 'Premium+ (Election)' : p.plan}</b> • UTR:{' '}
+                  <code>{p.utr}</code>
                 </div>
                 {p.status === 'pending' && (
                   <div className="admin-review-actions">
@@ -222,7 +237,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
                       className="approve-btn"
                       onClick={() => handleReview(p.id, 'approve')}
                     >
-                      <Check size={14} /> Approve Pro
+                      <Check size={14} /> Approve Plan
                     </button>
                     <button
                       type="button"
@@ -251,13 +266,16 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
                 <strong>{c.name}</strong>
                 <div className="muted-sub">{c.email}</div>
               </div>
-              <button
-                type="button"
-                className={`settle-btn ${c.isPro ? 'active' : ''}`}
-                onClick={() => handleTogglePro(c.id)}
+              <select
+                value={c.tier || (c.isProPlus ? 'pro_plus' : c.isPro ? 'pro' : 'free')}
+                onChange={(e) => handleTierChange(c.id, e.target.value)}
+                className="mini-select"
+                aria-label={`Plan for ${c.name}`}
               >
-                <Crown size={13} /> {c.isPro ? 'PRO Active' : 'Make Pro'}
-              </button>
+                <option value="free">Free</option>
+                <option value="pro">Pro</option>
+                <option value="pro_plus">Premium+ 🗳️</option>
+              </select>
             </div>
           ))}
         </div>

@@ -1,9 +1,10 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, LogOut } from 'lucide-react';
+import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, LogOut, Vote } from 'lucide-react';
 import { BroCheckLogo } from './components/BroCheckLogo';
 import { HomeTab } from './components/HomeTab';
 import { SplitTab } from './components/SplitTab';
 import { GoalsTab } from './components/GoalsTab';
+import { VoteTab } from './components/VoteTab';
 import { WrappedTab } from './components/WrappedTab';
 import { AdminTab } from './components/AdminTab';
 import { SettingsModal } from './components/SettingsModal';
@@ -23,6 +24,7 @@ import { api, getStoredToken, setStoredToken } from './data/api';
 const BASE_TABS = [
   { id: 'home', label: 'Vibe', Icon: Home },
   { id: 'split', label: 'Split', Icon: Users },
+  { id: 'vote', label: 'Vote', Icon: Vote },
   { id: 'goals', label: 'Goals', Icon: Target },
   { id: 'wrapped', label: 'Wrapped', Icon: Sparkles },
 ];
@@ -34,6 +36,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState('home');
   const [showSettings, setShowSettings] = useState(false);
   const [showCheckout, setShowCheckout] = useState(false);
+  const [checkoutPlan, setCheckoutPlan] = useState('pro_plus');
   const [toast, setToast] = useState('');
 
   const [settings, setSettings] = useState({
@@ -41,6 +44,7 @@ export default function App() {
     merchantName: 'A. J • BroCheck',
     proPriceMonthly: 29,
     proPriceQuarterly: 79,
+    proPlusPrice: 499,
   });
 
   // Persist user data only when authenticated
@@ -69,6 +73,8 @@ export default function App() {
       })
       .catch(() => {});
 
+    const urlVoteCode = new URLSearchParams(window.location.search).get('vote');
+
     if (getStoredToken()) {
       api
         .me()
@@ -76,7 +82,9 @@ export default function App() {
           setAuthUser(res.user);
           setState(loadStateForUser(res.user));
           if (res.settings) setSettings(res.settings);
-          if (res.user?.role === 'admin') {
+          if (urlVoteCode) {
+            setActiveTab('vote');
+          } else if (res.user?.role === 'admin') {
             setActiveTab('admin');
           }
         })
@@ -94,7 +102,11 @@ export default function App() {
     setAuthUser(data.user);
     setState(loadStateForUser(data.user));
     if (data.settings) setSettings(data.settings);
-    if (data.user.role === 'admin') {
+    const urlVoteCode = new URLSearchParams(window.location.search).get('vote');
+    if (urlVoteCode) {
+      setActiveTab('vote');
+      showToast(`Welcome ${data.user.name}! Vote tab ready 🗳️`);
+    } else if (data.user.role === 'admin') {
       setActiveTab('admin');
       showToast(`Welcome Admin ${data.user.name} 👑`);
     } else {
@@ -113,7 +125,11 @@ export default function App() {
     showToast('Logged out successfully');
   }
 
-  // Mandatory Auth Gate: block app access until user logs in or creates an account
+  function openCheckoutWithPlan(plan = 'pro_plus') {
+    setCheckoutPlan(plan);
+    setShowCheckout(true);
+  }
+
   if (authChecking) {
     return (
       <div className="app-shell">
@@ -142,6 +158,7 @@ export default function App() {
     ...state.profile,
     name: authUser.name || state.profile.name,
     isPro: Boolean(authUser.isPro),
+    isProPlus: Boolean(authUser.isProPlus || authUser.role === 'admin'),
   };
 
   const tabs =
@@ -346,7 +363,13 @@ export default function App() {
             title={`Logged in as ${authUser.email} (Tap to logout)`}
           >
             {authUser.role === 'admin' ? <ShieldCheck size={14} /> : <Crown size={14} />}
-            <span>{authUser.role === 'admin' ? 'Admin' : authUser.name.split(' ')[0]}</span>
+            <span>
+              {authUser.role === 'admin'
+                ? 'Admin'
+                : effectiveProfile.isProPlus
+                  ? `${authUser.name.split(' ')[0]} • Pro+`
+                  : authUser.name.split(' ')[0]}
+            </span>
             <LogOut size={13} />
           </button>
           <button
@@ -370,7 +393,7 @@ export default function App() {
             onAddExpense={handleAddExpense}
             onDeleteExpense={handleDeleteExpense}
             onChangeRoastMode={handleChangeRoastMode}
-            onOpenPro={() => setShowCheckout(true)}
+            onOpenPro={() => openCheckoutWithPlan('monthly')}
             onDailyCheckIn={handleDailyCheckIn}
           />
         )}
@@ -381,6 +404,13 @@ export default function App() {
             onAddSplit={handleAddSplit}
             onToggleSettled={handleToggleSettled}
             onDeleteSplit={handleDeleteSplit}
+            showToast={showToast}
+          />
+        )}
+        {activeTab === 'vote' && (
+          <VoteTab
+            user={authUser}
+            onOpenPremiumPlus={() => openCheckoutWithPlan('pro_plus')}
             showToast={showToast}
           />
         )}
@@ -399,7 +429,7 @@ export default function App() {
             profile={effectiveProfile}
             settings={settings}
             expenses={state.expenses}
-            onOpenCheckout={() => setShowCheckout(true)}
+            onOpenCheckout={openCheckoutWithPlan}
             onUnlockAdPreview={handleUnlockAdPreview}
             showToast={showToast}
           />
@@ -451,6 +481,7 @@ export default function App() {
         <ProCheckoutModal
           user={authUser}
           settings={settings}
+          initialPlan={checkoutPlan}
           onClose={() => setShowCheckout(false)}
           onRequireAuth={() => setShowCheckout(false)}
           onPaymentSubmitted={() => {}}

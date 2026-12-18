@@ -1,10 +1,17 @@
 import React, { useMemo } from 'react';
-import { Download, Crown, Gift, PlayCircle, Copy, Sparkles } from 'lucide-react';
+import { Download, Crown, Gift, PlayCircle, Copy, Sparkles, Vote } from 'lucide-react';
 import { CATEGORIES, STUDENT_DEALS, getWrappedPersona } from '../data/roastEngine';
 import { formatINR } from '../data/storage';
 import { BroCheckLogo } from './BroCheckLogo';
 
-export function WrappedTab({ profile, settings, expenses, onOpenCheckout, onUnlockAdPreview, showToast }) {
+export function WrappedTab({
+  profile,
+  settings,
+  expenses,
+  onOpenCheckout,
+  onUnlockAdPreview,
+  showToast,
+}) {
   const totalSpent = useMemo(
     () => expenses.reduce((sum, e) => sum + Number(e.amount || 0), 0),
     [expenses]
@@ -136,7 +143,29 @@ export function WrappedTab({ profile, settings, expenses, onOpenCheckout, onUnlo
         </button>
       </section>
 
-      {/* UPI Subscription Card */}
+      {/* Premium+ Election Hosting Plan (₹499) */}
+      <section className="pro-plus-card">
+        <div className="pro-head">
+          <div className="pro-badge" style={{ color: '#ddd6fe' }}>
+            <Vote size={15} /> BroCheck PREMIUM+
+          </div>
+          <span className="pro-price">{formatINR(settings.proPlusPrice || 499)}</span>
+        </div>
+        <h3>Host School &amp; College Elections 🗳️</h3>
+        <ul className="pro-perks">
+          <li>🛡️ 1 Mobile + 1 Login = Strictly 1 Vote (Zero Fake Votes)</li>
+          <li>🔗 Unique Join Code &amp; WhatsApp Invite Link</li>
+          <li>📊 Live Candidate Results + All Pro Features Included</li>
+        </ul>
+        <button type="button" className="primary-cta" onClick={() => onOpenCheckout('pro_plus')}>
+          <Sparkles size={15} />
+          {profile.isProPlus
+            ? 'Premium+ Active ✅ (Host in Vote Tab)'
+            : `Unlock Premium+ (${formatINR(settings.proPlusPrice || 499)} UPI)`}
+        </button>
+      </section>
+
+      {/* BroCheck Pro (₹29) */}
       <section className="pro-card">
         <div className="pro-head">
           <div className="pro-badge">
@@ -152,9 +181,9 @@ export function WrappedTab({ profile, settings, expenses, onOpenCheckout, onUnlo
         </ul>
 
         <div className="pro-cta-row">
-          <button type="button" className="primary-cta" onClick={onOpenCheckout}>
+          <button type="button" className="secondary-cta" onClick={() => onOpenCheckout('monthly')}>
             <Sparkles size={15} />
-            {profile.isPro ? 'Pro Active ✅ (View UPI Pass)' : `Pay ${formatINR(settings.proPriceMonthly)} via UPI & Unlock Pro`}
+            {profile.isPro ? 'Pro Active ✅ (View Pass)' : `Get Pro (${formatINR(settings.proPriceMonthly)} UPI)`}
           </button>
           {!profile.isPro && !profile.adPreviewUnlocked && (
             <button type="button" className="secondary-cta" onClick={onUnlockAdPreview}>

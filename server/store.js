@@ -64,6 +64,49 @@ export function verifyToken(token) {
   }
 }
 
+function createSampleElection() {
+  return {
+    id: 'elec-campus-demo',
+    joinCode: 'CAMPUS1',
+    title: 'College Tech Fest & CR Election',
+    orgName: 'National Campus Demo',
+    position: 'Student Council President',
+    createdById: 'usr-admin-1',
+    createdByName: 'Arjun Gojiya',
+    isOpen: true,
+    createdAt: new Date().toISOString(),
+    votedUserIds: [],
+    votedDeviceIds: [],
+    receiptsByUser: {},
+    candidates: [
+      {
+        id: 'cand-1',
+        name: 'Kabir Mehta',
+        badge: 'TY BCA • Tech',
+        tagline: 'Free Wi-Fi upgrade, coding hackathons & night canteen!',
+        emoji: '🚀',
+        votes: 14,
+      },
+      {
+        id: 'cand-2',
+        name: 'Ananya Patel',
+        badge: 'SY BCom • Cultural',
+        tagline: 'Biggest Annual Fest, DJ Night & Sports League!',
+        emoji: '🎤',
+        votes: 18,
+      },
+      {
+        id: 'cand-3',
+        name: 'Devansh Joshi',
+        badge: 'TY BSc • Sports',
+        tagline: 'New cricket turf slots & exam break lounge!',
+        emoji: '🏆',
+        votes: 9,
+      },
+    ],
+  };
+}
+
 function createInitialDb() {
   return {
     settings: {
@@ -71,6 +114,7 @@ function createInitialDb() {
       merchantName: process.env.MERCHANT_NAME || 'A. J • BroCheck',
       proPriceMonthly: 29,
       proPriceQuarterly: 79,
+      proPlusPrice: 499,
     },
     users: [
       {
@@ -78,7 +122,9 @@ function createInitialDb() {
         name: 'Arjun Gojiya',
         email: ADMIN_EMAIL,
         role: 'admin',
+        tier: 'pro_plus',
         isPro: true,
+        isProPlus: true,
         passwordHash: getInitialAdminHash(),
         createdAt: new Date().toISOString(),
       },
@@ -87,12 +133,15 @@ function createInitialDb() {
         name: 'Rohan Sharma',
         email: 'rohan@brocheck.in',
         role: 'customer',
+        tier: 'free',
         isPro: false,
+        isProPlus: false,
         passwordHash: hashPassword('Demo1234!'),
         createdAt: new Date().toISOString(),
       },
     ],
     payments: [],
+    elections: [createSampleElection()],
   };
 }
 
@@ -103,7 +152,18 @@ export function readDb() {
     return initial;
   }
   const db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
-  // Ensure pre-configured admin exists
+  let dirty = false;
+
+  if (!db.settings) db.settings = {};
+  if (!db.settings.proPlusPrice) {
+    db.settings.proPlusPrice = 499;
+    dirty = true;
+  }
+  if (!Array.isArray(db.elections) || db.elections.length === 0) {
+    db.elections = [createSampleElection()];
+    dirty = true;
+  }
+
   const hasAdmin = db.users?.some((u) => u.email.toLowerCase() === ADMIN_EMAIL.toLowerCase());
   if (!hasAdmin) {
     db.users = db.users || [];
@@ -112,12 +172,15 @@ export function readDb() {
       name: 'Arjun Gojiya',
       email: ADMIN_EMAIL,
       role: 'admin',
+      tier: 'pro_plus',
       isPro: true,
+      isProPlus: true,
       passwordHash: getInitialAdminHash(),
       createdAt: new Date().toISOString(),
     });
-    writeDb(db);
+    dirty = true;
   }
+  if (dirty) writeDb(db);
   return db;
 }
 
@@ -128,5 +191,35 @@ export function writeDb(db) {
 export function sanitizeUser(user) {
   if (!user) return null;
   const { passwordHash, ...safe } = user;
-  return safe;
+  const tier = safe.tier || (safe.isProPlus ? 'pro_plus' : safe.isPro ? 'pro' : 'free');
+  return {
+    ...safe,
+    tier,
+    isPro: Boolean(safe.isPro || tier === 'pro' || tier === 'pro_plus' || safe.role === 'admin'),
+    isProPlus: Boolean(safe.isProPlus || tier === 'pro_plus' || safe.role === 'admin'),
+  };
+}
+
+export function sanitizeElectionForUser(election, userId, deviceId) {
+  const userReceipt = userId ? election.receiptsByUser?.[userId] : null;
+  const votedByUser = Boolean(userId && election.votedUserIds?.includes(userId));
+  const votedByDevice = Boolean(deviceId && election.votedDeviceIds?.includes(deviceId));
+  const totalVotes = (election.candidates || []).reduce((s, c) => s + Number(c.votes || 0), 0);
+
+  return {
+    id: election.id,
+    joinCode: election.joinCode,
+    title: election.title,
+    orgName: election.orgName,
+    position: election.position,
+    createdById: election.createdById,
+    createdByName: election.createdByName,
+    isOpen: election.isOpen,
+    createdAt: election.createdAt,
+    candidates: election.candidates,
+    totalVotes,
+    hasVoted: votedByUser || votedByDevice,
+    votedCandidateId: userReceipt?.candidateId || null,
+    receiptCode: userReceipt?.receiptCode || (votedByDevice ? 'DEVICE-LOCKED' : null),
+  };
 }
