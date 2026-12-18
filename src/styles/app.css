@@ -161,7 +161,6 @@ select {
 /* Main Scroll */
 .main-scroll {
   position: relative;
-  z-index: 1;
   flex: 1;
   padding: 16px 16px 96px;
 }
@@ -170,17 +169,15 @@ select {
   display: flex;
   flex-direction: column;
   gap: 16px;
-  animation: fadeUp 0.25s ease;
+  animation: fadeUp 0.2s ease;
 }
 
 @keyframes fadeUp {
   from {
     opacity: 0;
-    transform: translateY(6px);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
   }
 }
 
@@ -1140,9 +1137,9 @@ select {
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.72);
+  background: rgba(0, 0, 0, 0.78);
   backdrop-filter: blur(6px);
-  z-index: 40;
+  z-index: 100;
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1151,10 +1148,13 @@ select {
 .modal-sheet {
   width: 100%;
   max-width: 460px;
+  max-height: 90dvh;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: #101420;
   border-top: 1px solid var(--border);
   border-radius: 24px 24px 0 0;
-  padding: 20px 18px 28px;
+  padding: 20px 18px calc(32px + env(safe-area-inset-bottom));
 }
 
 .modal-head {
@@ -1188,6 +1188,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 5px;
+  min-width: 0;
 }
 
 .stack-form label span {
@@ -1197,6 +1198,8 @@ select {
 }
 
 .stack-form input {
+  width: 100%;
+  min-width: 0;
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border);
   border-radius: 12px;
@@ -1277,7 +1280,7 @@ select {
   bottom: 78px;
   left: 50%;
   transform: translateX(-50%);
-  z-index: 50;
+  z-index: 120;
   background: #171c2b;
   border: 1px solid rgba(200, 255, 61, 0.45);
   color: var(--text);
@@ -1604,7 +1607,7 @@ select {
 
 .two-col-inputs {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 10px;
 }
 
@@ -1798,7 +1801,7 @@ select {
 
 .three-col-inputs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
 }
 
