@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, User, Vote } from 'lucide-react';
+import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, User, Vote, Flame } from 'lucide-react';
 import { BroCheckLogo } from './components/BroCheckLogo';
 import { HomeTab } from './components/HomeTab';
 import { SplitTab } from './components/SplitTab';
 import { GoalsTab } from './components/GoalsTab';
 import { VoteTab } from './components/VoteTab';
+import { BuzzTab } from './components/BuzzTab';
 import { WrappedTab } from './components/WrappedTab';
 import { AdminTab } from './components/AdminTab';
 import { SettingsModal } from './components/SettingsModal';
@@ -17,6 +18,7 @@ import {
   loadStateForUser,
   saveStateForUser,
   computeDailyCheckIn,
+  getTodayKey,
   formatINR,
 } from './data/storage';
 import { api, getStoredToken, setStoredToken } from './data/api';
@@ -25,6 +27,7 @@ const BASE_TABS = [
   { id: 'home', label: 'Vibe', Icon: Home },
   { id: 'split', label: 'Split', Icon: Users },
   { id: 'vote', label: 'Vote', Icon: Vote },
+  { id: 'buzz', label: 'Buzz', Icon: Flame },
   { id: 'goals', label: 'Goals', Icon: Target },
   { id: 'wrapped', label: 'Wrapped', Icon: Sparkles },
 ];
@@ -224,8 +227,32 @@ export default function App() {
         showToast('✅ Aaj ka check-in already done hai! Kal wapas aana');
         return prev;
       }
-      showToast(`🔥 Day ${check.profile.streakDays} Streak Claimed! Kal bhi aana`);
-      return { ...prev, profile: check.profile };
+      const nextXp = Number(check.profile.xp || 0) + 25;
+      const updatedProfile = { ...check.profile, xp: nextXp };
+      api.updateProfile({ streakDays: updatedProfile.streakDays, xp: nextXp }).catch(() => {});
+      showToast(`🔥 Day ${updatedProfile.streakDays} Streak Claimed (+25 BroXP)!`);
+      return { ...prev, profile: updatedProfile };
+    });
+  }
+
+  function handleSpinReward(reward) {
+    const todayKey = getTodayKey();
+    setState((prev) => {
+      const nextStreak = Number(prev.profile.streakDays || 0) + Number(reward.streak || 0);
+      const nextXp = Number(prev.profile.xp || 0) + Number(reward.xp || 0);
+      const updatedProfile = {
+        ...prev.profile,
+        streakDays: nextStreak,
+        bestStreak: Math.max(prev.profile.bestStreak || 0, nextStreak),
+        xp: nextXp,
+        adPreviewUnlocked: prev.profile.adPreviewUnlocked || Boolean(reward.unlockShark),
+        roastMode: reward.unlockShark ? 'shark' : prev.profile.roastMode,
+        lastSpinDate: todayKey,
+        lastSpinReward: `${reward.emoji} ${reward.label}`,
+      };
+      api.updateProfile({ streakDays: nextStreak, xp: nextXp }).catch(() => {});
+      showToast(`🎡 Won ${reward.emoji} ${reward.label}!`);
+      return { ...prev, profile: updatedProfile };
     });
   }
 
@@ -401,6 +428,7 @@ export default function App() {
             onChangeRoastMode={handleChangeRoastMode}
             onOpenPro={() => openCheckoutWithPlan('monthly')}
             onDailyCheckIn={handleDailyCheckIn}
+            onSpinReward={handleSpinReward}
           />
         )}
         {activeTab === 'split' && (
@@ -420,6 +448,9 @@ export default function App() {
             onOpenPremiumPlus={() => openCheckoutWithPlan('pro_plus')}
             showToast={showToast}
           />
+        )}
+        {activeTab === 'buzz' && (
+          <BuzzTab user={authUser} showToast={showToast} />
         )}
         {activeTab === 'goals' && (
           <GoalsTab

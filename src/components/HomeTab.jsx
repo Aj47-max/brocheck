@@ -1,7 +1,16 @@
 import React, { useState, useMemo } from 'react';
-import { Flame, Plus, Trash2, Sparkles, Lock, Filter, CheckCircle2 } from 'lucide-react';
+import { Flame, Plus, Trash2, Sparkles, Lock, Filter, CheckCircle2, Disc } from 'lucide-react';
 import { CATEGORIES, QUICK_PRESETS, ROAST_MODES, getBrokeStatus } from '../data/roastEngine';
 import { formatINR, getTodayKey, getYesterdayKey } from '../data/storage';
+
+const SPIN_REWARDS = [
+  { id: 'xp100', label: '+100 BroXP', emoji: '✨', color: '#C8FF3D', xp: 100 },
+  { id: 'streak1', label: '+1 Streak', emoji: '🔥', color: '#F59E0B', streak: 1, xp: 40 },
+  { id: 'shark', label: 'Shark Mode', emoji: '🦈', color: '#8B5CF6', unlockShark: true, xp: 60 },
+  { id: 'xp50', label: '+50 BroXP', emoji: '☕', color: '#38BDF8', xp: 50 },
+  { id: 'xp150', label: '+150 BroXP', emoji: '👑', color: '#22C55E', xp: 150 },
+  { id: 'xp75', label: '+75 BroXP', emoji: '💸', color: '#EC4899', xp: 75 },
+];
 
 export function HomeTab({
   profile,
@@ -12,8 +21,13 @@ export function HomeTab({
   onChangeRoastMode,
   onOpenPro,
   onDailyCheckIn,
+  onSpinReward,
 }) {
   const [showCustomModal, setShowCustomModal] = useState(false);
+  const [showSpinModal, setShowSpinModal] = useState(false);
+  const [spinning, setSpinning] = useState(false);
+  const [wheelAngle, setWheelAngle] = useState(0);
+  const [spinResult, setSpinResult] = useState(null);
   const [title, setTitle] = useState('');
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('chai');
@@ -33,8 +47,26 @@ export function HomeTab({
 
   const todayKey = getTodayKey();
   const checkedInToday = profile.lastCheckInDate === todayKey;
+  const spunToday = profile.lastSpinDate === todayKey;
   const nextStreakDay =
     profile.lastCheckInDate === getYesterdayKey() ? (profile.streakDays || 0) + 1 : 1;
+
+  function triggerSpin() {
+    if (spinning || spunToday) return;
+    const idx = Math.floor(Math.random() * SPIN_REWARDS.length);
+    const reward = SPIN_REWARDS[idx];
+    const sliceDeg = 360 / SPIN_REWARDS.length;
+    const targetDeg = 360 * 5 + (360 - (idx * sliceDeg + sliceDeg / 2));
+    setSpinning(true);
+    setSpinResult(null);
+    setWheelAngle((prev) => prev + targetDeg);
+
+    setTimeout(() => {
+      setSpinning(false);
+      setSpinResult(reward);
+      onSpinReward(reward);
+    }, 2600);
+  }
 
   const filteredExpenses = useMemo(() => {
     if (activeFilter === 'all') return expenses;
@@ -127,6 +159,23 @@ export function HomeTab({
             <span>Daily Check-In: Claim Day {nextStreakDay} Streak 🔥</span>
           </button>
         )}
+
+        {/* #3 Daily Spin & Save Wheel */}
+        <button
+          type="button"
+          className={`spin-launch-bar ${spunToday ? 'done' : ''}`}
+          onClick={() => {
+            setSpinResult(null);
+            setShowSpinModal(true);
+          }}
+        >
+          <Disc size={15} />
+          <span>
+            {spunToday
+              ? `✅ Today's Spin Reward: ${profile.lastSpinReward || 'Claimed'} • ${profile.xp || 0} BroXP`
+              : '🎡 Daily Spin & Save Wheel (Win Streak / Shark / BroXP!)'}
+          </span>
+        </button>
       </section>
 
       {/* AI Roast Card */}
@@ -244,6 +293,92 @@ export function HomeTab({
           </div>
         )}
       </section>
+
+      {/* Spin & Save Wheel Modal */}
+      {showSpinModal && (
+        <div className="modal-backdrop" onClick={() => !spinning && setShowSpinModal(false)}>
+          <div className="modal-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>🎡 Daily Spin &amp; Save Wheel</h3>
+              <button
+                type="button"
+                className="close-x"
+                onClick={() => !spinning && setShowSpinModal(false)}
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="spin-stage">
+              <div className="spin-pointer">▼</div>
+              <div
+                className="spin-wheel-wrap"
+                style={{
+                  transform: `rotate(${wheelAngle}deg)`,
+                  transition: spinning ? 'transform 2.5s cubic-bezier(0.17, 0.67, 0.12, 0.99)' : 'none',
+                }}
+              >
+                <svg viewBox="0 0 200 200" width="220" height="220">
+                  {SPIN_REWARDS.map((rw, i) => {
+                    const start = (i * 60 - 90) * (Math.PI / 180);
+                    const end = ((i + 1) * 60 - 90) * (Math.PI / 180);
+                    const x1 = 100 + 96 * Math.cos(start);
+                    const y1 = 100 + 96 * Math.sin(start);
+                    const x2 = 100 + 96 * Math.cos(end);
+                    const y2 = 100 + 96 * Math.sin(end);
+                    const mid = ((i * 60 + 30) - 90) * (Math.PI / 180);
+                    const tx = 100 + 60 * Math.cos(mid);
+                    const ty = 100 + 60 * Math.sin(mid);
+                    return (
+                      <g key={rw.id}>
+                        <path
+                          d={`M100,100 L${x1},${y1} A96,96 0 0,1 ${x2},${y2} Z`}
+                          fill={rw.color}
+                          fillOpacity="0.28"
+                          stroke="rgba(255,255,255,0.18)"
+                          strokeWidth="1.5"
+                        />
+                        <text
+                          x={tx}
+                          y={ty}
+                          textAnchor="middle"
+                          dominantBaseline="middle"
+                          fontSize="18"
+                        >
+                          {rw.emoji}
+                        </text>
+                      </g>
+                    );
+                  })}
+                  <circle cx="100" cy="100" r="22" fill="#0C1019" stroke="#C8FF3D" strokeWidth="3" />
+                  <text x="100" y="104" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#C8FF3D">
+                    BRO
+                  </text>
+                </svg>
+              </div>
+            </div>
+
+            {spinResult ? (
+              <div className="vote-receipt-banner" style={{ justifyContent: 'center', marginBottom: 12 }}>
+                🎉 Won: <b>{spinResult.emoji} {spinResult.label}</b>!
+              </div>
+            ) : spunToday ? (
+              <div className="empty-card" style={{ marginBottom: 12 }}>
+                Aaj ka Spin complete! Won: <b>{profile.lastSpinReward}</b> • Kal dubara spin karna 🔥
+              </div>
+            ) : null}
+
+            <button
+              type="button"
+              className="primary-cta"
+              onClick={triggerSpin}
+              disabled={spinning || spunToday}
+            >
+              {spinning ? 'Spinning...' : spunToday ? 'Already Spun Today ✅' : 'Spin & Win Reward 🎡'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Custom Expense Modal */}
       {showCustomModal && (

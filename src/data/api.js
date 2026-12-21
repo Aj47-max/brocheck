@@ -192,6 +192,69 @@ function createDefaultFunContest() {
   };
 }
 
+function createDefaultConfessions() {
+  return [
+    {
+      id: 'conf-1',
+      college: 'Campus Buzz',
+      tag: 'Crush ❤️',
+      text: 'Library ke 2nd floor par jo hamesha iced coffee aur hoodie mein baithta hai — bhai tu DSA se zyada distracting hai 👀',
+      alias: 'Anonymous Panda #14',
+      authorId: 'usr-cust-demo',
+      isHighlighted: true,
+      likes: 19,
+      likedByUserIds: [],
+      createdAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+    },
+    {
+      id: 'conf-2',
+      college: 'Campus Buzz',
+      tag: 'Meme 😂',
+      text: 'Canteen ke samosa wale bhaiya ne aaj UPI scanner pe likha: "Udhar bandh, BroCheck pe split karo!" 💀',
+      alias: 'Anonymous Tiger #88',
+      authorId: 'usr-cust-demo',
+      isHighlighted: false,
+      likes: 12,
+      likedByUserIds: [],
+      createdAt: new Date(Date.now() - 7 * 3600 * 1000).toISOString(),
+    },
+  ];
+}
+
+function createDefaultRooms() {
+  return [
+    {
+      id: 'room-demo-204',
+      code: 'ROOM204',
+      name: 'Hostel Room 204',
+      members: [
+        { id: 'usr-cust-demo', name: 'Rohan' },
+        { id: 'mem-kabir', name: 'Kabir' },
+        { id: 'mem-aarav', name: 'Aarav' },
+      ],
+      expenses: [
+        {
+          id: 'rexp-1',
+          title: 'Monthly Hostel Wi-Fi',
+          amount: 900,
+          paidById: 'usr-cust-demo',
+          paidByName: 'Rohan',
+          createdAt: new Date(Date.now() - 12 * 3600 * 1000).toISOString(),
+        },
+        {
+          id: 'rexp-2',
+          title: 'Midnight Maggi & Cold Drink',
+          amount: 300,
+          paidById: 'mem-kabir',
+          paidByName: 'Kabir',
+          createdAt: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
+        },
+      ],
+      createdAt: new Date().toISOString(),
+    },
+  ];
+}
+
 function loadLocalDb() {
   try {
     const raw = localStorage.getItem(LOCAL_DB_KEY);
@@ -201,6 +264,8 @@ function loadLocalDb() {
         parsed.settings = { ...(parsed.settings || {}), superVotePrice: 10 };
       }
       if (!Array.isArray(parsed.superVotes)) parsed.superVotes = [];
+      if (!Array.isArray(parsed.confessions)) parsed.confessions = createDefaultConfessions();
+      if (!Array.isArray(parsed.rooms)) parsed.rooms = createDefaultRooms();
       if (!parsed.elections?.some((e) => e.kind === 'fun')) {
         parsed.elections = [...(parsed.elections || []), createDefaultFunContest()];
       }
@@ -242,6 +307,8 @@ function loadLocalDb() {
         isProPlus: false,
         referralCode: 'BRO-ROHAN',
         referralCount: 0,
+        streakDays: 4,
+        xp: 220,
         demoPlainHint: 'Demo1234!',
         passHash: DEMO_SHA256,
         createdAt: new Date().toISOString(),
@@ -250,6 +317,8 @@ function loadLocalDb() {
     payments: [],
     nominations: [],
     superVotes: [],
+    confessions: createDefaultConfessions(),
+    rooms: createDefaultRooms(),
     elections: [createDefaultLocalElection(), createDefaultFunContest()],
   };
   localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(initial));
@@ -274,6 +343,8 @@ function sanitize(u) {
     rollNo: safe.rollNo || '',
     referralCode: safe.referralCode || 'BRO-USER',
     referralCount: Number(safe.referralCount || 0),
+    streakDays: Number(safe.streakDays || 0),
+    xp: Number(safe.xp || 0),
     proExpiresAt: safe.proExpiresAt || null,
     tempProActive,
     notifications: {
@@ -453,6 +524,8 @@ async function localRequest(path, options = {}) {
     if (typeof body.rollNo === 'string') {
       user.rollNo = body.rollNo.trim().toUpperCase().replace(/\s+/g, '');
     }
+    if (typeof body.streakDays === 'number') user.streakDays = Math.max(0, Math.round(body.streakDays));
+    if (typeof body.xp === 'number') user.xp = Math.max(0, Math.round(body.xp));
     if (body.notifications && typeof body.notifications === 'object') {
       user.notifications = { ...(user.notifications || {}), ...body.notifications };
     }
@@ -463,8 +536,8 @@ async function localRequest(path, options = {}) {
   if (path === '/api/payments/submit') {
     const user = getLocalSessionUser(db);
     if (!user) throw new Error('Pehle Customer Login karein.');
-    const utr = String(body.utr || '').trim();
-    if (utr.length < 6) throw new Error('Valid UPI Transaction / UTR ID daalein.');
+    const rawUtr = String(body.utr || '').trim();
+    const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
     const plan =
       body.plan === 'pro_plus' ? 'pro_plus' : body.plan === 'quarterly' ? 'quarterly' : 'monthly';
     const amount =
@@ -522,8 +595,8 @@ async function localRequest(path, options = {}) {
     const cand = elec.candidates.find((c) => c.id === body.candidateId);
     if (!cand) throw new Error('Contender not found');
     const amount = db.settings.superVotePrice || 10;
-    const utr = String(body.utr || '').trim();
-    if (utr.length < 6) throw new Error(`₹${amount} UPI payment ka valid UTR ID daalein.`);
+    const rawUtr = String(body.utr || '').trim();
+    const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
     db.superVotes = db.superVotes || [];
     const superVote = {
       id: `sv-${Date.now()}`,
@@ -556,9 +629,9 @@ async function localRequest(path, options = {}) {
     const fee = db.settings.proPlusPrice || 499;
     const candidateName = String(body.name || user.name || '').trim();
     const badge = String(body.badge || '').trim();
-    const utr = String(body.utr || '').trim();
+    const rawUtr = String(body.utr || '').trim();
+    const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
     if (!candidateName || !badge) throw new Error('Candidate Name aur Class/Branch daalein.');
-    if (utr.length < 6) throw new Error(`₹${fee} UPI payment ka valid UTR ID daalein.`);
     db.nominations = db.nominations || [];
     const nomination = {
       id: `nom-${Date.now()}`,
@@ -832,6 +905,195 @@ async function localRequest(path, options = {}) {
     return { user: sanitize(target) };
   }
 
+  if (path === '/api/buzz') {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const confessions = (db.confessions || [])
+      .map((c) => ({
+        id: c.id,
+        college: c.college,
+        tag: c.tag,
+        text: c.text,
+        alias: c.alias,
+        isHighlighted: Boolean(c.isHighlighted),
+        highlightPending: Boolean(c.highlightPending),
+        likes: Number(c.likes || 0),
+        likedByMe: Boolean(c.likedByUserIds?.includes(user.id)),
+        createdAt: c.createdAt,
+      }))
+      .sort((a, b) =>
+        a.isHighlighted !== b.isHighlighted
+          ? a.isHighlighted
+            ? -1
+            : 1
+          : new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      );
+    const customers = (db.users || []).filter((u) => u.role !== 'admin').map(sanitize);
+    const topSavers = [...customers]
+      .sort((a, b) => b.streakDays * 100 + b.xp - (a.streakDays * 100 + a.xp))
+      .slice(0, 10)
+      .map((u, i) => ({
+        rank: i + 1,
+        id: u.id,
+        name: u.name,
+        college: u.college || 'Campus Bro',
+        streakDays: u.streakDays || 0,
+        xp: u.xp || 0,
+        isPro: u.isPro,
+      }));
+    const topReferrers = [...customers]
+      .sort((a, b) => (b.referralCount || 0) - (a.referralCount || 0))
+      .slice(0, 10)
+      .map((u, i) => ({
+        rank: i + 1,
+        id: u.id,
+        name: u.name,
+        college: u.college || 'Campus Bro',
+        referralCount: u.referralCount || 0,
+      }));
+    const funContest = (db.elections || []).find((e) => e.kind === 'fun');
+    const topKings = (funContest?.candidates || [])
+      .slice()
+      .sort((a, b) => Number(b.votes || 0) - Number(a.votes || 0))
+      .slice(0, 5);
+    return { confessions, leaderboard: { topSavers, topReferrers, topKings } };
+  }
+
+  if (path === '/api/buzz/confess') {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const text = String(body.text || '').trim();
+    if (text.length < 8) throw new Error('Confession kam se kam 8 characters ka likhein.');
+    const animals = ['Panda', 'Tiger', 'Owl', 'Fox', 'Wolf', 'Falcon'];
+    const alias = `Anonymous ${animals[Math.floor(Math.random() * animals.length)]} #${Math.floor(10 + Math.random() * 89)}`;
+    const item = {
+      id: `conf-${Date.now()}`,
+      college: String(body.college || user.college || 'Campus Buzz').trim(),
+      tag: String(body.tag || 'Secret 🤫').trim(),
+      text: text.slice(0, 320),
+      alias,
+      authorId: user.id,
+      isHighlighted: false,
+      highlightPending: false,
+      likes: 0,
+      likedByUserIds: [],
+      createdAt: new Date().toISOString(),
+    };
+    db.confessions = db.confessions || [];
+    db.confessions.unshift(item);
+    saveLocalDb(db);
+    return { confession: { ...item, likedByMe: false } };
+  }
+
+  const buzzLikeMatch = path.match(/^\/api\/buzz\/([^/]+)\/like$/);
+  if (buzzLikeMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const item = (db.confessions || []).find((c) => c.id === buzzLikeMatch[1]);
+    if (!item) throw new Error('Confession not found');
+    item.likedByUserIds = item.likedByUserIds || [];
+    if (item.likedByUserIds.includes(user.id)) {
+      item.likedByUserIds = item.likedByUserIds.filter((id) => id !== user.id);
+      item.likes = Math.max(0, Number(item.likes || 0) - 1);
+    } else {
+      item.likedByUserIds.push(user.id);
+      item.likes = Number(item.likes || 0) + 1;
+    }
+    saveLocalDb(db);
+    return { likes: item.likes, likedByMe: item.likedByUserIds.includes(user.id) };
+  }
+
+  const buzzHighlightMatch = path.match(/^\/api\/buzz\/([^/]+)\/highlight$/);
+  if (buzzHighlightMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const item = (db.confessions || []).find((c) => c.id === buzzHighlightMatch[1]);
+    if (!item) throw new Error('Confession not found');
+    if (user.role === 'admin') {
+      item.isHighlighted = !item.isHighlighted;
+      item.highlightPending = false;
+    } else {
+      item.highlightPending = true;
+    }
+    saveLocalDb(db);
+    return { isHighlighted: Boolean(item.isHighlighted), highlightPending: Boolean(item.highlightPending) };
+  }
+
+  const adminBuzzDelMatch = path.match(/^\/api\/admin\/buzz\/([^/]+)$/);
+  if (adminBuzzDelMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user || user.role !== 'admin') throw new Error('Admin access required');
+    db.confessions = (db.confessions || []).filter((c) => c.id !== adminBuzzDelMatch[1]);
+    saveLocalDb(db);
+    return { ok: true };
+  }
+
+  if (path === '/api/rooms' && (!options.method || options.method === 'GET')) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const myRooms = (db.rooms || []).filter(
+      (r) => r.members?.some((m) => m.id === user.id) || r.code === 'ROOM204'
+    );
+    return { rooms: myRooms };
+  }
+
+  if (path === '/api/rooms' && options.method === 'POST') {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const name = String(body.name || '').trim();
+    if (!name) throw new Error('Room / Group naam daalein!');
+    const code = 'ROOM' + Math.random().toString(16).slice(2, 6).toUpperCase();
+    const room = {
+      id: `room-${Date.now()}`,
+      code,
+      name,
+      members: [{ id: user.id, name: user.name }],
+      expenses: [],
+      createdAt: new Date().toISOString(),
+    };
+    db.rooms = db.rooms || [];
+    db.rooms.unshift(room);
+    saveLocalDb(db);
+    return { room };
+  }
+
+  if (path === '/api/rooms/join') {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const code = String(body.code || '').trim().toUpperCase();
+    const room = (db.rooms || []).find((r) => r.code.toUpperCase() === code);
+    if (!room) throw new Error(`Room code "${code}" nahi mila!`);
+    if (!room.members.some((m) => m.id === user.id)) {
+      room.members.push({ id: user.id, name: user.name });
+      saveLocalDb(db);
+    }
+    return { room };
+  }
+
+  const roomExpMatch = path.match(/^\/api\/rooms\/([^/]+)\/expenses$/);
+  if (roomExpMatch) {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Login required');
+    const room = (db.rooms || []).find((r) => r.id === roomExpMatch[1]);
+    if (!room) throw new Error('Room not found');
+    const title = String(body.title || '').trim();
+    const amount = Number(body.amount);
+    if (!title || !amount || amount <= 0) throw new Error('Expense title aur valid amount daalein!');
+    if (!room.members.some((m) => m.id === user.id)) {
+      room.members.push({ id: user.id, name: user.name });
+    }
+    room.expenses.unshift({
+      id: `rexp-${Date.now()}`,
+      title,
+      amount: Math.round(amount),
+      paidById: user.id,
+      paidByName: user.name,
+      createdAt: new Date().toISOString(),
+    });
+    saveLocalDb(db);
+    return { room };
+  }
+
   if (path === '/api/rupeo/create-order' || path === '/api/rupeo/check-order' || path === '/api/admin/test-rupeo') {
     throw new Error('Rupeo live gateway link ke liye live Node server URL zaroori hai.');
   }
@@ -918,4 +1180,15 @@ export const api = {
     request(`/api/admin/super-votes/${id}`, { method: 'POST', body: JSON.stringify({ action }) }),
   setUserTier: (id, tier) =>
     request(`/api/admin/users/${id}/tier`, { method: 'POST', body: JSON.stringify({ tier }) }),
+  getBuzz: () => request('/api/buzz'),
+  postConfession: (payload) =>
+    request('/api/buzz/confess', { method: 'POST', body: JSON.stringify(payload) }),
+  toggleBuzzLike: (id) => request(`/api/buzz/${id}/like`, { method: 'POST' }),
+  highlightBuzz: (id) => request(`/api/buzz/${id}/highlight`, { method: 'POST' }),
+  deleteBuzz: (id) => request(`/api/admin/buzz/${id}`, { method: 'DELETE' }),
+  getRooms: () => request('/api/rooms'),
+  createRoom: (name) => request('/api/rooms', { method: 'POST', body: JSON.stringify({ name }) }),
+  joinRoom: (code) => request('/api/rooms/join', { method: 'POST', body: JSON.stringify({ code }) }),
+  addRoomExpense: (roomId, payload) =>
+    request(`/api/rooms/${roomId}/expenses`, { method: 'POST', body: JSON.stringify(payload) }),
 };

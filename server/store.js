@@ -281,6 +281,63 @@ function createInitialDb() {
     superVotes: [],
     autoVerifyLogs: [],
     resetTokens: {},
+    confessions: [
+      {
+        id: 'conf-1',
+        college: 'Campus Buzz',
+        tag: 'Crush ❤️',
+        text: 'Library ke 2nd floor par jo hamesha iced coffee aur hoodie mein baithta hai — bhai tu DSA se zyada distracting hai 👀',
+        alias: 'Anonymous Panda #14',
+        authorId: 'usr-cust-demo',
+        isHighlighted: true,
+        likes: 19,
+        likedByUserIds: [],
+        createdAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
+      },
+      {
+        id: 'conf-2',
+        college: 'Campus Buzz',
+        tag: 'Meme 😂',
+        text: 'Canteen ke samosa wale bhaiya ne aaj UPI scanner pe likha: "Udhar bandh, BroCheck pe split karo!" 💀',
+        alias: 'Anonymous Tiger #88',
+        authorId: 'usr-cust-demo',
+        isHighlighted: false,
+        likes: 12,
+        likedByUserIds: [],
+        createdAt: new Date(Date.now() - 7 * 3600 * 1000).toISOString(),
+      },
+    ],
+    rooms: [
+      {
+        id: 'room-demo-204',
+        code: 'ROOM204',
+        name: 'Hostel Room 204',
+        members: [
+          { id: 'usr-cust-demo', name: 'Rohan' },
+          { id: 'mem-kabir', name: 'Kabir' },
+          { id: 'mem-aarav', name: 'Aarav' },
+        ],
+        expenses: [
+          {
+            id: 'rexp-1',
+            title: 'Monthly Hostel Wi-Fi',
+            amount: 900,
+            paidById: 'usr-cust-demo',
+            paidByName: 'Rohan',
+            createdAt: new Date(Date.now() - 12 * 3600 * 1000).toISOString(),
+          },
+          {
+            id: 'rexp-2',
+            title: 'Midnight Maggi & Cold Drink',
+            amount: 300,
+            paidById: 'mem-kabir',
+            paidByName: 'Kabir',
+            createdAt: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
+          },
+        ],
+        createdAt: new Date().toISOString(),
+      },
+    ],
     elections: [createSampleElection(), createSampleFunContest()],
   };
 }
@@ -314,6 +371,14 @@ export function readDb() {
   }
   if (!Array.isArray(db.autoVerifyLogs)) {
     db.autoVerifyLogs = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.confessions)) {
+    db.confessions = createInitialDb().confessions;
+    dirty = true;
+  }
+  if (!Array.isArray(db.rooms)) {
+    db.rooms = createInitialDb().rooms;
     dirty = true;
   }
   if (!db.settings.proPlusPrice) {
@@ -398,6 +463,8 @@ export function sanitizeUser(user) {
     rollNo: safe.rollNo || '',
     referralCode: safe.referralCode || 'BRO-USER',
     referralCount: Number(safe.referralCount || 0),
+    streakDays: Number(safe.streakDays || 0),
+    xp: Number(safe.xp || 0),
     proExpiresAt: safe.proExpiresAt || null,
     tempProActive,
     notifications: {

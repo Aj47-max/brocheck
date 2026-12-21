@@ -216,6 +216,236 @@ function autoMatchAndApprove(db, { amount, utr, rawText }) {
 async function handleApi(req, res, pathname) {
   const db = readDb();
 
+  // #1 & #4: Campus Buzz (Anonymous Confessions) + College Leaderboard
+  if (req.method === 'GET' && pathname === '/api/buzz') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+
+    const confessions = (db.confessions || []).map((c) => ({
+      id: c.id,
+      college: c.college,
+      tag: c.tag,
+      text: c.text,
+      alias: c.alias,
+      isHighlighted: Boolean(c.isHighlighted),
+      highlightPending: Boolean(c.highlightPending),
+      likes: Number(c.likes || 0),
+      likedByMe: Boolean(c.likedByUserIds?.includes(user.id)),
+      createdAt: c.createdAt,
+    }));
+
+    // Sort highlighted first, then newest
+    confessions.sort((a, b) => {
+      if (a.isHighlighted !== b.isHighlighted) return a.isHighlighted ? -1 : 1;
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+
+    const customers = (db.users || []).filter((u) => u.role !== 'admin').map(sanitizeUser);
+    const topSavers = [...customers]
+      .sort((a, b) => (b.streakDays * 100 + b.xp) - (a.streakDays * 100 + a.xp))
+      .slice(0, 10)
+      .map((u, i) => ({
+        rank: i + 1,
+        id: u.id,
+        name: u.name,
+        college: u.college || 'Campus Bro',
+        streakDays: u.streakDays || 0,
+        xp: u.xp || 0,
+        isPro: u.isPro,
+      }));
+
+    const topReferrers = [...customers]
+      .sort((a, b) => (b.referralCount || 0) - (a.referralCount || 0))
+      .slice(0, 10)
+      .map((u, i) => ({
+        rank: i + 1,
+        id: u.id,
+        name: u.name,
+        college: u.college || 'Campus Bro',
+        referralCount: u.referralCount || 0,
+      }));
+
+    const funContest = (db.elections || []).find((e) => e.kind === 'fun');
+    const topKings = (funContest?.candidates || [])
+      .slice()
+      .sort((a, b) => Number(b.votes || 0) - Number(a.votes || 0))
+      .slice(0, 5);
+
+    return sendJson(res, 200, {
+      confessions,
+      leaderboard: { topSavers, topReferrers, topKings },
+    });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/buzz/confess') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const body = await readBody(req);
+    const text = String(body.text || '').trim();
+    const tag = String(body.tag || 'Secret 🤫').trim();
+    const college = String(body.college || user.college || 'Campus Buzz').trim();
+    if (text.length < 8) {
+      return sendJson(res, 400, { error: 'Confession kam se kam 8 characters ka likhein.' });
+    }
+    const animals = ['Panda', 'Tiger', 'Owl', 'Fox', 'Wolf', 'Falcon'];
+    const alias = `Anonymous ${animals[Math.floor(Math.random() * animals.length)]} #${Math.floor(10 + Math.random() * 89)}`;
+    const item = {
+      id: `conf-${Date.now()}`,
+      college,
+      tag,
+      text: text.slice(0, 320),
+      alias,
+      authorId: user.id,
+      isHighlighted: false,
+      highlightPending: false,
+      likes: 0,
+      likedByUserIds: [],
+      createdAt: new Date().toISOString(),
+    };
+    db.confessions = db.confessions || [];
+    db.confessions.unshift(item);
+    writeDb(db);
+    return sendJson(res, 201, {
+      confession: {
+        id: item.id,
+        college: item.college,
+        tag: item.tag,
+        text: item.text,
+        alias: item.alias,
+        isHighlighted: false,
+        likes: 0,
+        likedByMe: false,
+        createdAt: item.createdAt,
+      },
+    });
+  }
+
+  const buzzLikeMatch = pathname.match(/^\/api\/buzz\/([^/]+)\/like$/);
+  if (req.method === 'POST' && buzzLikeMatch) {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const item = (db.confessions || []).find((c) => c.id === buzzLikeMatch[1]);
+    if (!item) return sendJson(res, 404, { error: 'Confession not found' });
+    item.likedByUserIds = item.likedByUserIds || [];
+    if (item.likedByUserIds.includes(user.id)) {
+      item.likedByUserIds = item.likedByUserIds.filter((id) => id !== user.id);
+      item.likes = Math.max(0, Number(item.likes || 0) - 1);
+    } else {
+      item.likedByUserIds.push(user.id);
+      item.likes = Number(item.likes || 0) + 1;
+    }
+    writeDb(db);
+    return sendJson(res, 200, { likes: item.likes, likedByMe: item.likedByUserIds.includes(user.id) });
+  }
+
+  const buzzHighlightMatch = pathname.match(/^\/api\/buzz\/([^/]+)\/highlight$/);
+  if (req.method === 'POST' && buzzHighlightMatch) {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const item = (db.confessions || []).find((c) => c.id === buzzHighlightMatch[1]);
+    if (!item) return sendJson(res, 404, { error: 'Confession not found' });
+    if (user.role === 'admin') {
+      item.isHighlighted = !item.isHighlighted;
+      item.highlightPending = false;
+    } else {
+      item.highlightPending = true;
+    }
+    writeDb(db);
+    return sendJson(res, 200, {
+      isHighlighted: Boolean(item.isHighlighted),
+      highlightPending: Boolean(item.highlightPending),
+    });
+  }
+
+  const adminBuzzDelMatch = pathname.match(/^\/api\/admin\/buzz\/([^/]+)$/);
+  if (req.method === 'DELETE' && adminBuzzDelMatch) {
+    const user = getAuthUser(req, db);
+    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+    db.confessions = (db.confessions || []).filter((c) => c.id !== adminBuzzDelMatch[1]);
+    writeDb(db);
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // #2: Shared Hostel / Roommate Khata Rooms
+  if (req.method === 'GET' && pathname === '/api/rooms') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const myRooms = (db.rooms || []).filter(
+      (r) => r.members?.some((m) => m.id === user.id) || r.code === 'ROOM204'
+    );
+    return sendJson(res, 200, { rooms: myRooms });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/rooms') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const body = await readBody(req);
+    const name = String(body.name || '').trim();
+    if (!name) return sendJson(res, 400, { error: 'Room / Group naam daalein!' });
+    const code = 'ROOM' + crypto.randomBytes(2).toString('hex').toUpperCase();
+    const room = {
+      id: `room-${Date.now()}`,
+      code,
+      name,
+      members: [{ id: user.id, name: user.name }],
+      expenses: [],
+      createdAt: new Date().toISOString(),
+    };
+    db.rooms = db.rooms || [];
+    db.rooms.unshift(room);
+    writeDb(db);
+    return sendJson(res, 201, { room });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/rooms/join') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const body = await readBody(req);
+    const code = String(body.code || '').trim().toUpperCase();
+    const room = (db.rooms || []).find((r) => r.code.toUpperCase() === code);
+    if (!room) return sendJson(res, 404, { error: `Room code "${code}" nahi mila!` });
+    room.members = room.members || [];
+    if (!room.members.some((m) => m.id === user.id)) {
+      room.members.push({ id: user.id, name: user.name });
+      writeDb(db);
+    }
+    return sendJson(res, 200, { room });
+  }
+
+  const roomExpMatch = pathname.match(/^\/api\/rooms\/([^/]+)\/expenses$/);
+  if (req.method === 'POST' && roomExpMatch) {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Login required' });
+    const room = (db.rooms || []).find((r) => r.id === roomExpMatch[1]);
+    if (!room) return sendJson(res, 404, { error: 'Room not found' });
+    const body = await readBody(req);
+    const title = String(body.title || '').trim();
+    const amount = Number(body.amount);
+    if (!title || !amount || amount <= 0) {
+      return sendJson(res, 400, { error: 'Expense title aur valid amount daalein!' });
+    }
+    room.members = room.members || [];
+    if (!room.members.some((m) => m.id === user.id)) {
+      room.members.push({ id: user.id, name: user.name });
+    }
+    room.expenses = room.expenses || [];
+    room.expenses.unshift({
+      id: `rexp-${Date.now()}`,
+      title,
+      amount: Math.round(amount),
+      paidById: user.id,
+      paidByName: user.name,
+      createdAt: new Date().toISOString(),
+    });
+    writeDb(db);
+    return sendJson(res, 201, { room });
+  }
+
+  // Health check for Render / Railway / UptimeRobot
+  if (req.method === 'GET' && pathname === '/api/health') {
+    return sendJson(res, 200, { ok: true, service: 'brocheck', time: new Date().toISOString() });
+  }
+
   // Rupeo Auto-Verify Compatible Endpoints (/api/v1/accounts & /api/v1/notify-payment)
   if (req.method === 'GET' && pathname === '/api/v1/accounts') {
     const key = String(req.headers['x-api-key'] || '');
@@ -651,6 +881,12 @@ async function handleApi(req, res, pathname) {
     if (typeof body.rollNo === 'string') {
       user.rollNo = body.rollNo.trim().toUpperCase().replace(/\s+/g, '');
     }
+    if (typeof body.streakDays === 'number') {
+      user.streakDays = Math.max(0, Math.round(body.streakDays));
+    }
+    if (typeof body.xp === 'number') {
+      user.xp = Math.max(0, Math.round(body.xp));
+    }
     if (body.notifications && typeof body.notifications === 'object') {
       user.notifications = {
         ...(user.notifications || {}),
@@ -661,13 +897,14 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { user: sanitizeUser(user) });
   }
 
-  // Customer submits UPI subscription payment UTR (Pro or Premium+)
+  // Customer submits UPI subscription payment (UTR optional when using Auto-Verify)
   if (req.method === 'POST' && pathname === '/api/payments/submit') {
     const user = getAuthUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Pehle Customer Login karein.' });
 
     const body = await readBody(req);
-    const utr = String(body.utr || '').trim();
+    const rawUtr = String(body.utr || '').trim();
+    const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
     const plan =
       body.plan === 'pro_plus'
         ? 'pro_plus'
@@ -680,10 +917,6 @@ async function handleApi(req, res, pathname) {
         : plan === 'quarterly'
           ? db.settings.proPriceQuarterly
           : db.settings.proPriceMonthly;
-
-    if (utr.length < 6) {
-      return sendJson(res, 400, { error: 'Valid UPI Transaction / UTR ID (min 6 chars) daalein.' });
-    }
 
     const payment = {
       id: `pay-${Date.now()}`,
@@ -740,14 +973,12 @@ async function handleApi(req, res, pathname) {
 
     const body = await readBody(req);
     const candidateId = String(body.candidateId || '');
-    const utr = String(body.utr || '').trim();
+    const rawUtr = String(body.utr || '').trim();
     const amount = db.settings.superVotePrice || 10;
+    const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
 
     const candidate = (election.candidates || []).find((c) => c.id === candidateId);
     if (!candidate) return sendJson(res, 404, { error: 'Contender not found' });
-    if (utr.length < 6) {
-      return sendJson(res, 400, { error: `₹${amount} UPI payment ka valid UTR / Ref ID daalein.` });
-    }
 
     db.superVotes = db.superVotes || [];
     const superVote = {
@@ -786,14 +1017,12 @@ async function handleApi(req, res, pathname) {
     const badge = String(body.badge || '').trim();
     const tagline = String(body.tagline || '').trim();
     const emoji = String(body.emoji || '🎓').trim();
-    const utr = String(body.utr || '').trim();
+    const rawUtr = String(body.utr || '').trim();
     const fee = db.settings.proPlusPrice || 499;
+    const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
 
     if (!candidateName || !badge) {
       return sendJson(res, 400, { error: 'Candidate Name aur Class/Branch/Party daalein.' });
-    }
-    if (utr.length < 6) {
-      return sendJson(res, 400, { error: `₹${fee} UPI payment ka valid UTR / Ref ID daalein.` });
     }
 
     db.nominations = db.nominations || [];
