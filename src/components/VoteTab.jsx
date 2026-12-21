@@ -19,6 +19,7 @@ import {
   Download,
   Trophy,
   Image,
+  Camera,
 } from 'lucide-react';
 import { api } from '../data/api';
 import { buildUpiLink, formatINR } from '../data/storage';
@@ -105,7 +106,93 @@ function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, label = 'Hol
   );
 }
 
-const CAND_EMOJIS = ['🚀', '🎤', '🏆', '🔥', '🎓', '⚡'];
+const ELECTION_SYMBOLS = [
+  { emoji: '🪷', label: 'Kamal' },
+  { emoji: '✋', label: 'Haath' },
+  { emoji: '🧹', label: 'Jhadu' },
+  { emoji: '🚲', label: 'Cycle' },
+  { emoji: '🐘', label: 'Hathi' },
+  { emoji: '☀️', label: 'Suraj' },
+  { emoji: '🔦', label: 'Mashaal' },
+  { emoji: '📖', label: 'Kitaab' },
+  { emoji: '🖊️', label: 'Kalam' },
+  { emoji: '🔑', label: 'Chaabi' },
+  { emoji: '🏏', label: 'Bat' },
+  { emoji: '🏆', label: 'Trophy' },
+  { emoji: '🦁', label: 'Sher' },
+  { emoji: '🦅', label: 'Baaz' },
+  { emoji: '⭐', label: 'Sitara' },
+  { emoji: '👑', label: 'Taj' },
+  { emoji: '🔔', label: 'Ghanti' },
+  { emoji: '⛵', label: 'Naav' },
+  { emoji: '🚜', label: 'Tractor' },
+  { emoji: '🪁', label: 'Patang' },
+  { emoji: '🎸', label: 'Guitar' },
+  { emoji: '🚀', label: 'Rocket' },
+  { emoji: '⏰', label: 'Ghadi' },
+  { emoji: '🌳', label: 'Ped' },
+  { emoji: '🔥', label: 'Aag' },
+  { emoji: '⚖️', label: 'Taraju' },
+];
+
+const CAND_EMOJIS = ELECTION_SYMBOLS.map((s) => s.emoji);
+
+function loadCanvasImage(src) {
+  return new Promise((resolve) => {
+    if (!src) return resolve(null);
+    const img = new window.Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+function drawCirclePortrait(ctx, img, cx, cy, r, ringColor) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.closePath();
+  ctx.clip();
+  const minSide = Math.min(img.width, img.height);
+  const sx = (img.width - minSide) / 2;
+  const sy = (img.height - minSide) / 2;
+  ctx.drawImage(img, sx, sy, minSide, minSide, cx - r, cy - r, r * 2, r * 2);
+  ctx.restore();
+  ctx.strokeStyle = ringColor;
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.arc(cx, cy, r + 3, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+function compressCandidatePhoto(file) {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) {
+      return reject(new Error('Valid image file (JPG/PNG) select karein.'));
+    }
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Photo read nahi ho paya.'));
+    reader.onload = () => {
+      const img = new window.Image();
+      img.onerror = () => reject(new Error('Invalid image format.'));
+      img.onload = () => {
+        const size = 220;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        resolve(canvas.toDataURL('image/jpeg', 0.78));
+      };
+      img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
 
 function formatClosingCountdown(electionOrClosesAt, nowMs) {
   const election =
@@ -128,7 +215,7 @@ function formatClosingCountdown(electionOrClosesAt, nowMs) {
   return `Closes ${isToday ? 'Today' : 'Tomorrow'} 11:00 AM • ${hrs}h ${mins}m left`;
 }
 
-function downloadWinnerStoryCard(election, showToast) {
+async function downloadWinnerStoryCard(election, showToast) {
   const winner = election.winner;
   if (!winner) return;
 
@@ -176,17 +263,32 @@ function downloadWinnerStoryCard(election, showToast) {
   ctx.lineWidth = 4;
   ctx.strokeRect(72, 285, 756, 520);
 
-  ctx.font = '120px sans-serif';
-  ctx.fillText(winner.emoji || '👑', 385, 435);
+  const winnerPhoto = await loadCanvasImage(winner.photoUrl);
+  if (winnerPhoto) {
+    drawCirclePortrait(ctx, winnerPhoto, 450, 395, 84, '#FDE68A');
+    ctx.textAlign = 'center';
+    ctx.font = '50px sans-serif';
+    ctx.fillText(winner.emoji || '👑', 525, 468);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.font = '120px sans-serif';
+    ctx.fillText(winner.emoji || '👑', 450, 435);
+  }
 
   ctx.fillStyle = '#C8FF3D';
   ctx.font = 'bold 62px sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(winner.name, 450, 545);
+  ctx.fillText(winner.name, 450, 550);
 
   ctx.fillStyle = '#DDD6FE';
-  ctx.font = 'bold 32px sans-serif';
-  ctx.fillText(winner.badge || 'Campus Winner', 450, 605);
+  ctx.font = 'bold 30px sans-serif';
+  ctx.fillText(
+    winner.symbolName
+      ? `${winner.badge || 'Campus Winner'} • Chinh: ${winner.emoji || ''} ${winner.symbolName}`
+      : winner.badge || 'Campus Winner',
+    450,
+    608
+  );
 
   ctx.fillStyle = '#FDE68A';
   ctx.font = 'bold 44px sans-serif';
@@ -213,7 +315,7 @@ function downloadWinnerStoryCard(election, showToast) {
   showToast('🏆 Winner Story Card downloaded! Share on Status 🚀');
 }
 
-function downloadCampaignPoster({ election, candidate, isFun }, showToast) {
+async function downloadCampaignPoster({ election, candidate, isFun }, showToast) {
   const canvas = document.createElement('canvas');
   canvas.width = 900;
   canvas.height = 1200;
@@ -264,17 +366,31 @@ function downloadCampaignPoster({ election, candidate, isFun }, showToast) {
   ctx.lineWidth = 4;
   ctx.strokeRect(72, 275, 756, 470);
 
-  ctx.textAlign = 'center';
-  ctx.font = '112px sans-serif';
-  ctx.fillText(candidate.emoji || '🎓', 450, 415);
+  const candPhoto = await loadCanvasImage(candidate.photoUrl);
+  if (candPhoto) {
+    drawCirclePortrait(ctx, candPhoto, 450, 382, 82, isFun ? '#FDE68A' : '#C8FF3D');
+    ctx.textAlign = 'center';
+    ctx.font = '50px sans-serif';
+    ctx.fillText(candidate.emoji || '🎓', 525, 456);
+  } else {
+    ctx.textAlign = 'center';
+    ctx.font = '112px sans-serif';
+    ctx.fillText(candidate.emoji || '🎓', 450, 415);
+  }
 
   ctx.fillStyle = isFun ? '#FEF08A' : '#C8FF3D';
   ctx.font = 'bold 60px sans-serif';
-  ctx.fillText(candidate.name, 450, 515);
+  ctx.fillText(candidate.name, 450, 520);
 
   ctx.fillStyle = '#DDD6FE';
-  ctx.font = 'bold 30px sans-serif';
-  ctx.fillText(candidate.badge || 'Official Candidate', 450, 572);
+  ctx.font = 'bold 28px sans-serif';
+  ctx.fillText(
+    candidate.symbolName
+      ? `${candidate.badge || 'Official Candidate'} • Nishan: ${candidate.emoji || ''} ${candidate.symbolName}`
+      : candidate.badge || 'Official Candidate',
+    450,
+    576
+  );
 
   const slogan = (candidate.tagline || 'Vote for positive campus change!').slice(0, 54);
   ctx.fillStyle = '#E2E8F0';
@@ -336,7 +452,9 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [nomName, setNomName] = useState(user?.name || '');
   const [nomBadge, setNomBadge] = useState('');
   const [nomTagline, setNomTagline] = useState('');
-  const [nomEmoji, setNomEmoji] = useState('🎓');
+  const [nomEmoji, setNomEmoji] = useState(ELECTION_SYMBOLS[0].emoji);
+  const [nomSymbolName, setNomSymbolName] = useState(ELECTION_SYMBOLS[0].label);
+  const [nomPhotoUrl, setNomPhotoUrl] = useState('');
   const [nomUtr, setNomUtr] = useState('');
   const [showNomQr, setShowNomQr] = useState(false);
   const [nomLoading, setNomLoading] = useState(false);
@@ -354,8 +472,22 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [orgName, setOrgName] = useState('');
   const [position, setPosition] = useState('Class Representative');
   const [candidates, setCandidates] = useState([
-    { name: '', badge: '', tagline: '', emoji: '🚀' },
-    { name: '', badge: '', tagline: '', emoji: '🎤' },
+    {
+      name: '',
+      badge: '',
+      tagline: '',
+      emoji: ELECTION_SYMBOLS[0].emoji,
+      symbolName: ELECTION_SYMBOLS[0].label,
+      photoUrl: '',
+    },
+    {
+      name: '',
+      badge: '',
+      tagline: '',
+      emoji: ELECTION_SYMBOLS[1].emoji,
+      symbolName: ELECTION_SYMBOLS[1].label,
+      photoUrl: '',
+    },
   ]);
 
   const canHost = Boolean(user?.isProPlus || user?.role === 'admin');
@@ -551,8 +683,22 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
       setTitle('');
       setOrgName('');
       setCandidates([
-        { name: '', badge: '', tagline: '', emoji: '🚀' },
-        { name: '', badge: '', tagline: '', emoji: '🎤' },
+        {
+          name: '',
+          badge: '',
+          tagline: '',
+          emoji: ELECTION_SYMBOLS[0].emoji,
+          symbolName: ELECTION_SYMBOLS[0].label,
+          photoUrl: '',
+        },
+        {
+          name: '',
+          badge: '',
+          tagline: '',
+          emoji: ELECTION_SYMBOLS[1].emoji,
+          symbolName: ELECTION_SYMBOLS[1].label,
+          photoUrl: '',
+        },
       ]);
       showToast(`🎉 Live! Share Code: ${res.election.joinCode}`);
     } catch (err) {
@@ -570,11 +716,14 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
         badge: nomBadge,
         tagline: nomTagline,
         emoji: nomEmoji,
+        symbolName: nomSymbolName,
+        photoUrl: nomPhotoUrl,
         utr: nomUtr,
       });
       setMyNominations((prev) => [res.nomination, ...prev]);
       setShowNominate(false);
       setNomUtr('');
+      setNomPhotoUrl('');
       showToast('Candidate Form submitted! Admin approval ke baad ballot pe naam aayega ✅');
     } catch (err) {
       showToast(err.message);
@@ -863,6 +1012,8 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                             badge: activeNom.badge,
                             tagline: activeNom.tagline,
                             emoji: activeNom.emoji,
+                            symbolName: activeNom.symbolName,
+                            photoUrl: activeNom.photoUrl,
                           },
                           isFun: false,
                         },
@@ -926,13 +1077,32 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                   className={`candidate-card ${isVotedFor ? 'voted' : ''} ${isLeader ? 'king-leader' : ''}`}
                 >
                   <div className="cand-top">
-                    <div className="cand-avatar">{cand.emoji}</div>
+                    {cand.photoUrl ? (
+                      <div className="cand-avatar-wrap">
+                        <img src={cand.photoUrl} alt={cand.name} className="cand-photo-img" />
+                        <span
+                          className="cand-symbol-pip"
+                          title={cand.symbolName ? `Nishan: ${cand.symbolName}` : 'Election Chinh'}
+                        >
+                          {cand.emoji}
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="cand-avatar">{cand.emoji}</div>
+                    )}
                     <div className="cand-info">
                       <div className="cand-name-row">
                         <h4>
                           {cand.name} {isLeader && <span title="Current King Leader">👑</span>}
                         </h4>
-                        <span className="cand-badge">{cand.badge}</span>
+                        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+                          {cand.symbolName && (
+                            <span className="chinh-pill">
+                              {cand.emoji} {cand.symbolName}
+                            </span>
+                          )}
+                          <span className="cand-badge">{cand.badge}</span>
+                        </div>
                       </div>
                       <p className="cand-tagline">{cand.tagline}</p>
                       {isFunSection && Number(cand.superVotes || 0) > 0 && (
@@ -1130,17 +1300,62 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
             </div>
 
             <form onSubmit={handleNominationSubmit} className="stack-form">
-              <div className="emoji-picker">
-                {CAND_EMOJIS.map((em) => (
+              <div className="photo-upload-row">
+                {nomPhotoUrl ? (
+                  <img src={nomPhotoUrl} alt="Candidate" className="photo-preview-thumb" />
+                ) : (
+                  <div className="cand-avatar">{nomEmoji}</div>
+                )}
+                <label className="photo-upload-btn">
+                  <Camera size={14} />
+                  <span>{nomPhotoUrl ? 'Change Photo' : 'Candidate Photo Lagayein'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      try {
+                        const dataUrl = await compressCandidatePhoto(file);
+                        setNomPhotoUrl(dataUrl);
+                        showToast('Candidate photo ready 📸');
+                      } catch (err) {
+                        showToast(err.message);
+                      }
+                    }}
+                  />
+                </label>
+                {nomPhotoUrl && (
                   <button
-                    key={em}
                     type="button"
-                    className={`emoji-opt ${nomEmoji === em ? 'active' : ''}`}
-                    onClick={() => setNomEmoji(em)}
+                    className="mini-action"
+                    onClick={() => setNomPhotoUrl('')}
                   >
-                    {em}
+                    Remove
                   </button>
-                ))}
+                )}
+              </div>
+
+              <div>
+                <span className="eyebrow" style={{ display: 'block', marginBottom: 6 }}>
+                  ELECTION NISHAN / CHINH CHUNEIN ({ELECTION_SYMBOLS.length} SYMBOLS): {nomEmoji} {nomSymbolName}
+                </span>
+                <div className="symbol-picker-grid">
+                  {ELECTION_SYMBOLS.map((sym) => (
+                    <button
+                      key={sym.label}
+                      type="button"
+                      className={`symbol-chip ${nomEmoji === sym.emoji ? 'active' : ''}`}
+                      onClick={() => {
+                        setNomEmoji(sym.emoji);
+                        setNomSymbolName(sym.label);
+                      }}
+                    >
+                      <span>{sym.emoji}</span>
+                      <span>{sym.label}</span>
+                    </button>
+                  ))}
+                </div>
               </div>
               <label>
                 <span>Candidate Name</span>
@@ -1243,6 +1458,8 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                           badge: nomBadge,
                           tagline: nomTagline,
                           emoji: nomEmoji,
+                          symbolName: nomSymbolName,
+                          photoUrl: nomPhotoUrl,
                         })
                       }
                     >
@@ -1346,15 +1563,20 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                   type="button"
                   className="text-btn"
                   onClick={() =>
-                    setCandidates((prev) => [
-                      ...prev,
-                      {
-                        name: '',
-                        badge: '',
-                        tagline: '',
-                        emoji: CAND_EMOJIS[prev.length % CAND_EMOJIS.length],
-                      },
-                    ])
+                    setCandidates((prev) => {
+                      const sym = ELECTION_SYMBOLS[prev.length % ELECTION_SYMBOLS.length];
+                      return [
+                        ...prev,
+                        {
+                          name: '',
+                          badge: '',
+                          tagline: '',
+                          emoji: sym.emoji,
+                          symbolName: sym.label,
+                          photoUrl: '',
+                        },
+                      ];
+                    })
                   }
                 >
                   <Plus size={13} /> Add
@@ -1363,6 +1585,63 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
 
               {candidates.map((c, idx) => (
                 <div key={idx} className="cand-form-box">
+                  <div className="photo-upload-row" style={{ marginBottom: 4 }}>
+                    {c.photoUrl ? (
+                      <img src={c.photoUrl} alt={`Contender ${idx + 1}`} className="photo-preview-thumb" />
+                    ) : (
+                      <div className="cand-avatar" style={{ width: 40, height: 40, fontSize: '1.25rem' }}>
+                        {c.emoji}
+                      </div>
+                    )}
+                    <label className="photo-upload-btn" style={{ padding: '5px 10px' }}>
+                      <Camera size={13} />
+                      <span>{c.photoUrl ? 'Change Photo' : 'Photo Upload'}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={async (e) => {
+                          const file = e.target.files?.[0];
+                          if (!file) return;
+                          try {
+                            const dataUrl = await compressCandidatePhoto(file);
+                            setCandidates((prev) => {
+                              const next = [...prev];
+                              next[idx] = { ...next[idx], photoUrl: dataUrl };
+                              return next;
+                            });
+                          } catch (err) {
+                            showToast(err.message);
+                          }
+                        }}
+                      />
+                    </label>
+                    <span className="chinh-pill">
+                      Chinh: {c.emoji} {c.symbolName || 'Symbol'}
+                    </span>
+                  </div>
+                  <div className="symbol-picker-grid compact" style={{ marginBottom: 6 }}>
+                    {ELECTION_SYMBOLS.map((sym) => (
+                      <button
+                        key={sym.label}
+                        type="button"
+                        className={`symbol-chip ${c.emoji === sym.emoji ? 'active' : ''}`}
+                        onClick={() => {
+                          setCandidates((prev) => {
+                            const next = [...prev];
+                            next[idx] = {
+                              ...next[idx],
+                              emoji: sym.emoji,
+                              symbolName: sym.label,
+                            };
+                            return next;
+                          });
+                        }}
+                      >
+                        <span>{sym.emoji}</span>
+                        <span>{sym.label}</span>
+                      </button>
+                    ))}
+                  </div>
                   <div className="two-col-inputs">
                     <input
                       type="text"
@@ -1431,11 +1710,19 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                   </div>
                   {el.winner && (
                     <div className="winner-main">
-                      <span className="winner-emoji">{el.winner.emoji}</span>
+                      {el.winner.photoUrl ? (
+                        <div className="cand-avatar-wrap">
+                          <img src={el.winner.photoUrl} alt={el.winner.name} className="cand-photo-img" />
+                          <span className="cand-symbol-pip">{el.winner.emoji}</span>
+                        </div>
+                      ) : (
+                        <span className="winner-emoji">{el.winner.emoji}</span>
+                      )}
                       <div>
                         <strong>{el.winner.name}</strong>
                         <div className="muted-sub">
-                          {el.winner.badge} • {el.winner.votes} votes ({el.winner.pct}%)
+                          {el.winner.badge} {el.winner.symbolName ? `• ${el.winner.emoji} ${el.winner.symbolName}` : ''} •{' '}
+                          {el.winner.votes} votes ({el.winner.pct}%)
                         </div>
                       </div>
                     </div>

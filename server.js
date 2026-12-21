@@ -47,7 +47,7 @@ function readBody(req) {
     let raw = '';
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 1024 * 1024) {
+      if (raw.length > 2 * 1024 * 1024) {
         reject(new Error('Payload too large'));
       }
     });
@@ -77,6 +77,14 @@ function getDeviceId(req, body = {}) {
 
 function generateJoinCode() {
   return 'BC' + crypto.randomBytes(2).toString('hex').toUpperCase();
+}
+
+function sanitizePhotoUrl(raw) {
+  const val = String(raw || '').trim();
+  if (!val || val.length > 220000) return '';
+  if (/^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=]+$/i.test(val)) return val;
+  if (/^https:\/\/.+/i.test(val)) return val;
+  return '';
 }
 
 function parseUpiNotification(title = '', text = '') {
@@ -128,6 +136,8 @@ function autoMatchAndApprove(db, { amount, utr, rawText }) {
           badge: nom.badge,
           tagline: nom.tagline,
           emoji: nom.emoji || '🎓',
+          symbolName: nom.symbolName || '',
+          photoUrl: nom.photoUrl || '',
           votes: 0,
         });
       }
@@ -187,6 +197,8 @@ function autoMatchAndApprove(db, { amount, utr, rawText }) {
           badge: recentNom.badge,
           tagline: recentNom.tagline,
           emoji: recentNom.emoji || '🎓',
+          symbolName: recentNom.symbolName || '',
+          photoUrl: recentNom.photoUrl || '',
           votes: 0,
         });
       }
@@ -554,6 +566,8 @@ async function handleApi(req, res, pathname) {
         badge: String(body.badge || 'Candidate').trim(),
         tagline: String(body.tagline || 'Vote for positive campus change!').trim(),
         emoji: String(body.emoji || '🎓').trim(),
+        symbolName: String(body.symbolName || '').trim(),
+        photoUrl: sanitizePhotoUrl(body.photoUrl),
         amount,
         utr: clientOrderId,
         rupeoOrderId: '',
@@ -665,6 +679,8 @@ async function handleApi(req, res, pathname) {
             badge: nom.badge,
             tagline: nom.tagline,
             emoji: nom.emoji || '🎓',
+            symbolName: nom.symbolName || '',
+            photoUrl: nom.photoUrl || '',
             votes: 0,
           });
         }
@@ -1041,6 +1057,8 @@ async function handleApi(req, res, pathname) {
     const badge = String(body.badge || '').trim();
     const tagline = String(body.tagline || '').trim();
     const emoji = String(body.emoji || '🎓').trim();
+    const symbolName = String(body.symbolName || '').trim();
+    const photoUrl = sanitizePhotoUrl(body.photoUrl);
     const rawUtr = String(body.utr || '').trim();
     const fee = db.settings.proPlusPrice || 499;
     const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
@@ -1060,6 +1078,8 @@ async function handleApi(req, res, pathname) {
       badge,
       tagline: tagline || 'Vote for positive campus change!',
       emoji,
+      symbolName,
+      photoUrl,
       amount: fee,
       utr,
       paidToUpi: db.settings.merchantUpiId,
@@ -1113,6 +1133,8 @@ async function handleApi(req, res, pathname) {
         badge: String(c.badge || 'Independent').trim(),
         tagline: String(c.tagline || 'Vote for positive campus change!').trim(),
         emoji: String(c.emoji || '🎓').trim(),
+        symbolName: String(c.symbolName || '').trim(),
+        photoUrl: sanitizePhotoUrl(c.photoUrl),
         votes: 0,
         superVotes: 0,
       }))
@@ -1364,6 +1386,8 @@ async function handleApi(req, res, pathname) {
             badge: nom.badge,
             tagline: nom.tagline,
             emoji: nom.emoji || '🎓',
+            symbolName: nom.symbolName || '',
+            photoUrl: nom.photoUrl || '',
             votes: 0,
           });
         }

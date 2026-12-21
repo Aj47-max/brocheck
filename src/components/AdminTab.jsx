@@ -563,12 +563,17 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
             {nominations.map((n) => (
               <div key={n.id} className="admin-item-card">
                 <div className="admin-item-top">
-                  <div>
-                    <strong>
-                      {n.emoji} {n.candidateName}
-                    </strong>
-                    <div className="muted-sub">
-                      {n.badge} • {n.electionTitle}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    {n.photoUrl && (
+                      <img src={n.photoUrl} alt={n.candidateName} className="photo-preview-thumb" />
+                    )}
+                    <div>
+                      <strong>
+                        {n.emoji} {n.candidateName}
+                      </strong>
+                      <div className="muted-sub">
+                        {n.badge} {n.symbolName ? `• Chinh: ${n.symbolName}` : ''} • {n.electionTitle}
+                      </div>
                     </div>
                   </div>
                   <div className="split-amt-box">

@@ -77,6 +77,8 @@ function computeLocalWinner(election) {
     name: top.name,
     badge: top.badge,
     emoji: top.emoji || '🏆',
+    symbolName: top.symbolName || '',
+    photoUrl: top.photoUrl || '',
     votes: Number(top.votes || 0),
     totalVotes,
     pct: totalVotes > 0 ? Math.round((Number(top.votes || 0) / totalVotes) * 100) : 0,
@@ -486,6 +488,8 @@ async function localRequest(path, options = {}) {
       badge,
       tagline: String(body.tagline || '').trim() || 'Vote for positive campus change!',
       emoji: String(body.emoji || '🎓').trim(),
+      symbolName: String(body.symbolName || '').trim(),
+      photoUrl: String(body.photoUrl || '').trim().slice(0, 220000),
       amount: fee,
       utr,
       paidToUpi: db.settings.merchantUpiId,
@@ -527,6 +531,8 @@ async function localRequest(path, options = {}) {
         badge: String(c.badge || 'Independent').trim(),
         tagline: String(c.tagline || 'Vote for positive campus change!').trim(),
         emoji: String(c.emoji || '🎓').trim(),
+        symbolName: String(c.symbolName || '').trim(),
+        photoUrl: String(c.photoUrl || '').trim().slice(0, 220000),
         votes: 0,
       }))
       .filter((c) => c.name.length > 0);
@@ -697,6 +703,8 @@ async function localRequest(path, options = {}) {
           badge: nom.badge,
           tagline: nom.tagline,
           emoji: nom.emoji || '🎓',
+          symbolName: nom.symbolName || '',
+          photoUrl: nom.photoUrl || '',
           votes: 0,
         });
       }

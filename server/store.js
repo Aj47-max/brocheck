@@ -107,6 +107,8 @@ export function computeWinner(election) {
     name: top.name,
     badge: top.badge,
     emoji: top.emoji || '🏆',
+    symbolName: top.symbolName || '',
+    photoUrl: top.photoUrl || '',
     votes: Number(top.votes || 0),
     totalVotes,
     pct,
