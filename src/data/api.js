@@ -2,6 +2,7 @@ const TOKEN_KEY = 'brocheck_auth_token';
 const DEVICE_KEY = 'brocheck_device_id';
 const LOCAL_DB_KEY = 'brocheck_standalone_db_v2';
 const CLOUD_URL_KEY = 'brocheck_cloud_url';
+const DEFAULT_CLOUD_URL = 'https://ycxurwqpezmflhmenvim.supabase.co/functions/v1/brocheck-api';
 const ADMIN_EMAIL = 'gojiyaarjun47@yahoo.com';
 const ADMIN_SHA256 = '164b2561b9dcf317a3707d004fc53a32a9ea691ab42d12843f092efad131cc07';
 const DEMO_SHA256 = 'a61e8c66f244890773b2f6c74a4483d2c79d69bb4ef39e9df16e4fd1d6c5d72a';
@@ -18,13 +19,17 @@ export function getCloudUrl() {
     // ignore
   }
   const envUrl = import.meta.env?.VITE_API_BASE || '';
-  return String(saved || envUrl).trim().replace(/\/+$/, '');
+  if (saved) return String(saved).trim().replace(/\/+$/, '');
+  if (envUrl) return String(envUrl).trim().replace(/\/+$/, '');
+  const isApk =
+    window.location.hostname === 'brocheck.local' || window.location.protocol === 'file:';
+  return isApk ? DEFAULT_CLOUD_URL : '';
 }
 
 export function setCloudUrl(url) {
   const clean = String(url || '').trim().replace(/\/+$/, '');
   if (clean && !/^https?:\/\//i.test(clean)) {
-    throw new Error('Valid https:// server URL daalein (e.g. https://brocheck.onrender.com)');
+    throw new Error('Valid https:// server URL daalein (e.g. https://ycxurwqpezmflhmenvim.supabase.co/functions/v1/brocheck-api)');
   }
   if (clean) {
     localStorage.setItem(CLOUD_URL_KEY, clean);
@@ -36,7 +41,7 @@ export function setCloudUrl(url) {
   } catch {
     // ignore
   }
-  return clean;
+  return clean || DEFAULT_CLOUD_URL;
 }
 
 export function getStoredToken() {
@@ -1277,11 +1282,16 @@ async function request(path, options = {}) {
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const res = await fetch(fullUrl, {
-    ...options,
-    headers,
-    signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined,
-  });
+  let res;
+  try {
+    res = await fetch(fullUrl, {
+      ...options,
+      headers,
+      signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined,
+    });
+  } catch {
+    throw new Error('Internet check karein — BroCheck Cloud Server se connect nahi ho paya.');
+  }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);
