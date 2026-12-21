@@ -115,10 +115,7 @@ export function getStateKeyForUser(user) {
 
 export function loadStateForUser(user) {
   const key = getStateKeyForUser(user);
-  const fallback =
-    user?.id === 'usr-cust-demo'
-      ? DEMO_STATE
-      : createFreshStudentState(user?.name || 'Student');
+  const fallback = createFreshStudentState(user?.name || 'Student');
 
   try {
     const raw = localStorage.getItem(key);

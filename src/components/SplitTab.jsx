@@ -317,7 +317,7 @@ export function SplitTab({ profile, splits, onAddSplit, onToggleSettled, onDelet
                 type="text"
                 value={roomCodeInput}
                 onChange={(e) => setRoomCodeInput(e.target.value.toUpperCase())}
-                placeholder="Enter Room Code (e.g. ROOM204)"
+                placeholder="Enter Room Code (friend se code maangein)"
               />
               <button type="submit" className="primary-cta compact">
                 <Search size={14} /> Join

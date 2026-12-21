@@ -89,16 +89,16 @@ export function SettingsModal({
       Notification.requestPermission().then((perm) => {
         if (perm === 'granted') {
           new Notification('BroCheck Reminder 🔥', {
-            body: 'Daily streak & 7 PM voting results active hain!',
+            body: 'Daily streak & 11 AM election results active hain!',
           });
         }
       });
     } else if ('Notification' in window && Notification.permission === 'granted') {
       new Notification('BroCheck Reminder 🔥', {
-        body: 'Daily streak & 7 PM voting results active hain!',
+        body: 'Daily streak & 11 AM election results active hain!',
       });
     }
-    showToast('🔔 Test Alert: Daily Streak & 7 PM Election Result active!');
+    showToast('🔔 Test Alert: Daily Streak & 11:00–11:30 AM Winner Alert active!');
   }
 
   async function handleChangePassword(e) {
@@ -268,8 +268,8 @@ export function SettingsModal({
                 },
                 {
                   key: 'electionResult',
-                  title: '7:00 PM Election Winner Alert 🏆',
-                  desc: 'Voting close hone aur winner declare hone par alert',
+                  title: '11:00–11:30 AM Winner Alert 🏆',
+                  desc: '1-day voting close hone aur next day winner declare hone par alert',
                 },
                 {
                   key: 'splitReminder',

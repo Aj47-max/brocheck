@@ -107,11 +107,17 @@ function SmartHoldVoteButton({ candidateName, disabled, isVotedFor, label = 'Hol
 
 const CAND_EMOJIS = ['🚀', '🎤', '🏆', '🔥', '🎓', '⚡'];
 
-function formatClosingCountdown(closesAt, nowMs) {
-  if (!closesAt) return 'Closes at 7:00 PM';
+function formatClosingCountdown(electionOrClosesAt, nowMs) {
+  const election =
+    electionOrClosesAt && typeof electionOrClosesAt === 'object' ? electionOrClosesAt : null;
+  const closesAt = election ? election.closesAt : electionOrClosesAt;
+  if (election && !election.isOpen && !election.winner) {
+    return 'Voting Closed at 11:00 AM 🔒 • Auto-Winner 11:00–11:30 AM ⏳';
+  }
+  if (!closesAt) return '1-Day Poll • Closes 11:00 AM • Winner 11:00–11:30 AM';
   const target = new Date(closesAt);
   const diff = target.getTime() - nowMs;
-  if (diff <= 0) return 'Closed at 7:00 PM 🔒';
+  if (diff <= 0) return 'Closed at 11:00 AM 🔒 • Winner 11:00–11:30 AM ⏳';
   const hrs = Math.floor(diff / 3600000);
   const mins = Math.floor((diff % 3600000) / 60000);
   const today = new Date(nowMs);
@@ -119,7 +125,7 @@ function formatClosingCountdown(closesAt, nowMs) {
     target.getFullYear() === today.getFullYear() &&
     target.getMonth() === today.getMonth() &&
     target.getDate() === today.getDate();
-  return `${isToday ? 'Today' : 'Tomorrow'} 7:00 PM • ${hrs}h ${mins}m left`;
+  return `Closes ${isToday ? 'Today' : 'Tomorrow'} 11:00 AM • ${hrs}h ${mins}m left`;
 }
 
 function downloadWinnerStoryCard(election, showToast) {
@@ -293,7 +299,7 @@ function downloadCampaignPoster({ election, candidate, isFun }, showToast) {
   ctx.fillStyle = isFun ? '#FDE68A' : '#86EFAC';
   ctx.font = 'bold 24px sans-serif';
   ctx.fillText(
-    isFun ? 'Free Cheer Vote + Super-Vote Boost Available!' : '1 Mobile = 1 Vote • Voting Closes 7:00 PM',
+    isFun ? 'Free Cheer Vote + Super-Vote • Winner 11:00–11:30 AM' : '1 Mobile = 1 Vote • Closes 11:00 AM Next Day',
     450,
     975
   );
@@ -312,6 +318,7 @@ function downloadCampaignPoster({ election, candidate, isFun }, showToast) {
 
 export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [elections, setElections] = useState([]);
+  const [pastWinners, setPastWinners] = useState([]);
   const [myNominations, setMyNominations] = useState([]);
   const [mySuperVotes, setMySuperVotes] = useState([]);
   const [section, setSection] = useState('official'); // 'official' | 'fun'
@@ -320,6 +327,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   const [loading, setLoading] = useState(true);
   const [showCreate, setShowCreate] = useState(false);
   const [showNominate, setShowNominate] = useState(false);
+  const [showWinners, setShowWinners] = useState(false);
   const [superVoteTarget, setSuperVoteTarget] = useState(null);
   const [voterRollNo, setVoterRollNo] = useState(user?.rollNo || '');
   const [nowMs, setNowMs] = useState(Date.now());
@@ -359,16 +367,37 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
     try {
       const res = await api.getElections();
       const list = res.elections || [];
+      const winners = res.pastWinners || [];
       setElections(list);
+      setPastWinners(winners);
       setMyNominations(res.myNominations || []);
       setMySuperVotes(res.mySuperVotes || []);
 
       const urlCode = new URLSearchParams(window.location.search).get('vote');
       if (urlCode) {
         const found = list.find((e) => e.joinCode.toUpperCase() === urlCode.toUpperCase());
+        const foundPast = winners.find((e) => e.joinCode.toUpperCase() === urlCode.toUpperCase());
         if (found) {
           setSection(found.kind === 'fun' ? 'fun' : 'official');
           setSelectedId(found.id);
+        } else if (foundPast) {
+          setShowWinners(true);
+        } else {
+          try {
+            const joined = await api.findElectionByCode(urlCode);
+            if (joined.election) {
+              if (joined.election.winner || joined.announced) {
+                setPastWinners((prev) => [joined.election, ...prev.filter((x) => x.id !== joined.election.id)]);
+                setShowWinners(true);
+              } else {
+                setElections((prev) => [joined.election, ...prev.filter((x) => x.id !== joined.election.id)]);
+                setSection(joined.election.kind === 'fun' ? 'fun' : 'official');
+                setSelectedId(joined.election.id);
+              }
+            }
+          } catch {
+            // ignore unknown code in URL
+          }
         }
       }
     } catch (err) {
@@ -418,16 +447,27 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
     try {
       const res = await api.findElectionByCode(code);
       if (res.election) {
-        setElections((prev) => {
-          const exists = prev.some((x) => x.id === res.election.id);
-          return exists
-            ? prev.map((x) => (x.id === res.election.id ? res.election : x))
-            : [res.election, ...prev];
-        });
-        setSection(res.election.kind === 'fun' ? 'fun' : 'official');
-        setSelectedId(res.election.id);
         setJoinCodeInput('');
-        showToast(`Joined: ${res.election.title} 🗳️`);
+        if (res.election.winner || res.announced) {
+          setPastWinners((prev) => {
+            const exists = prev.some((x) => x.id === res.election.id);
+            return exists
+              ? prev.map((x) => (x.id === res.election.id ? res.election : x))
+              : [res.election, ...prev];
+          });
+          setShowWinners(true);
+          showToast(`🏆 "${res.election.title}" ka winner declare ho chuka hai! Past Winners mein dekhein.`);
+        } else {
+          setElections((prev) => {
+            const exists = prev.some((x) => x.id === res.election.id);
+            return exists
+              ? prev.map((x) => (x.id === res.election.id ? res.election : x))
+              : [res.election, ...prev];
+          });
+          setSection(res.election.kind === 'fun' ? 'fun' : 'official');
+          setSelectedId(res.election.id);
+          showToast(`Joined: ${res.election.title} 🗳️`);
+        }
       }
     } catch (err) {
       showToast(err.message);
@@ -452,8 +492,17 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
   async function handleToggleOpen(electionId) {
     try {
       const res = await api.toggleElection(electionId);
-      setElections((prev) => prev.map((e) => (e.id === res.election.id ? res.election : e)));
-      showToast(res.election.isOpen ? 'Voting Re-opened ✅' : 'Voting Closed 🔒');
+      if (res.election.winner) {
+        setElections((prev) => prev.filter((e) => e.id !== res.election.id));
+        setPastWinners((prev) => [
+          res.election,
+          ...prev.filter((e) => e.id !== res.election.id),
+        ]);
+        showToast('Voting Closed & Winner Declared 🏆 (Moved to Past Winners)');
+      } else {
+        setElections((prev) => prev.map((e) => (e.id === res.election.id ? res.election : e)));
+        showToast(res.election.isOpen ? 'Voting Re-opened ✅' : 'Voting Closed 🔒');
+      }
     } catch (err) {
       showToast(err.message);
     }
@@ -620,18 +669,30 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
               {isFunSection ? 'King / Star Support 👑' : 'BroCheck Ballot 🗳️'}
             </h2>
           </div>
-          <button type="button" className="text-btn" onClick={handleOpenCreate}>
-            <Plus size={14} />
-            <span>{isFunSection ? 'Host Contest' : 'Host Election'}</span>
-          </button>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            {pastWinners.length > 0 && (
+              <button
+                type="button"
+                className="text-btn"
+                onClick={() => setShowWinners(true)}
+              >
+                <Trophy size={14} />
+                <span>Winners ({pastWinners.length})</span>
+              </button>
+            )}
+            <button type="button" className="text-btn" onClick={handleOpenCreate}>
+              <Plus size={14} />
+              <span>{isFunSection ? 'Host Contest' : 'Host Election'}</span>
+            </button>
+          </div>
         </div>
 
         <div className={`anti-fake-pill ${isFunSection ? 'fun' : ''}`}>
           {isFunSection ? <Flame size={14} /> : <ShieldCheck size={14} />}
           <span>
             {isFunSection
-              ? `1-Day Poll (Closes 7 PM) • Free Vote + ${formatINR(superVoteFee)} Super-Vote`
-              : `1-Day Poll (Closes 7 PM) • 1 Mobile = 1 Vote • Candidate ${formatINR(candidateFee)}`}
+              ? `1-Day Poll (Closes 11 AM) • Winner Next Day 11:00–11:30 AM • ${formatINR(superVoteFee)} Super-Vote`
+              : `1-Day Poll (Closes 11 AM) • Winner 11:00–11:30 AM • Candidate ${formatINR(candidateFee)}`}
           </span>
         </div>
 
@@ -641,7 +702,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
             type="text"
             value={joinCodeInput}
             onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
-            placeholder={isFunSection ? 'Enter Contest Code (e.g. KING26)' : 'Enter Election Code (e.g. CAMPUS1)'}
+            placeholder={isFunSection ? 'Enter Invite Code' : 'Enter Election Invite Code'}
           />
           <button type="submit" className="primary-cta compact">
             <Search size={14} /> Join
@@ -670,7 +731,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
         <div className="empty-card">Loading...</div>
       ) : !activeElection ? (
         <div className="empty-card">
-          Abhi is category mein koi active poll nahi hai. Upar Code daalein ya Admin se start karwayein!
+          Abhi aapne koi {isFunSection ? 'Fun Contest' : 'Election'} join ya host nahi kiya hai. Apne friends ya college ka Invite Code upar daalein ya <b>{isFunSection ? 'Host Contest' : 'Host Election'}</b> karein! 🎓
         </div>
       ) : (
         <section className="election-board">
@@ -691,7 +752,7 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
 
             <div className="countdown-pill">
               <Clock size={13} />
-              <span>{formatClosingCountdown(activeElection.closesAt, nowMs)}</span>
+              <span>{formatClosingCountdown(activeElection, nowMs)}</span>
             </div>
 
             {activeElection.winner && (
@@ -1342,6 +1403,67 @@ export function VoteTab({ user, settings, onOpenPremiumPlus, showToast }) {
                 Launch Now 🚀
               </button>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Past Announced Winners Modal */}
+      {showWinners && (
+        <div className="modal-backdrop" onClick={() => setShowWinners(false)}>
+          <div className="modal-sheet checkout-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>🏆 Announced Winners ({pastWinners.length})</h3>
+              <button type="button" className="close-x" onClick={() => setShowWinners(false)}>
+                ✕
+              </button>
+            </div>
+            <p className="muted-sub" style={{ marginTop: 0 }}>
+              Winner announce hone ke baad elections active list se hatt kar yaha archive ho jaate hain.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {pastWinners.map((el) => (
+                <div key={el.id} className="winner-spotlight-card" style={{ margin: 0 }}>
+                  <div className="winner-top" style={{ justifyContent: 'space-between' }}>
+                    <span className="winner-trophy">
+                      <Trophy size={15} /> {el.title}
+                    </span>
+                    <span className="muted-sub">{el.orgName}</span>
+                  </div>
+                  {el.winner && (
+                    <div className="winner-main">
+                      <span className="winner-emoji">{el.winner.emoji}</span>
+                      <div>
+                        <strong>{el.winner.name}</strong>
+                        <div className="muted-sub">
+                          {el.winner.badge} • {el.winner.votes} votes ({el.winner.pct}%)
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                  <div className="winner-actions">
+                    <button
+                      type="button"
+                      className="primary-cta compact"
+                      style={{ flex: 1 }}
+                      onClick={() => downloadWinnerStoryCard(el, showToast)}
+                    >
+                      <Download size={14} /> Winner Story Card (PNG)
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-action wa"
+                      onClick={() => {
+                        const w = el.winner;
+                        const txt = `🏆 *OFFICIAL WINNER: ${w.name}* (${w.emoji})\n${el.title} — ${el.orgName}\nWon with *${w.votes} votes (${w.pct}%)* on BroCheck! 🎉`;
+                        window.open(`https://wa.me/?text=${encodeURIComponent(txt)}`, '_blank', 'noreferrer');
+                      }}
+                    >
+                      <Share2 size={13} /> Share
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
       )}

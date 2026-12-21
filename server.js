@@ -12,7 +12,7 @@ import {
   verifyToken,
   sanitizeUser,
   sanitizeElectionForUser,
-  getNextSevenPmIso,
+  getNextDayElevenWindow,
   computeWinner,
   generateReferralCode,
 } from './server/store.js';
@@ -265,7 +265,15 @@ async function handleApi(req, res, pathname) {
         referralCount: u.referralCount || 0,
       }));
 
-    const funContest = (db.elections || []).find((e) => e.kind === 'fun');
+    const funContest = (db.elections || []).find(
+      (e) =>
+        e.kind === 'fun' &&
+        !e.winner &&
+        (user.role === 'admin' ||
+          e.createdById === user.id ||
+          e.joinedByUserIds?.includes(user.id) ||
+          e.votedUserIds?.includes(user.id))
+    );
     const topKings = (funContest?.candidates || [])
       .slice()
       .sort((a, b) => Number(b.votes || 0) - Number(a.votes || 0))
@@ -366,13 +374,11 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 200, { ok: true });
   }
 
-  // #2: Shared Hostel / Roommate Khata Rooms
+  // #2: Shared Hostel / Roommate Khata Rooms (Only rooms user created or joined)
   if (req.method === 'GET' && pathname === '/api/rooms') {
     const user = getAuthUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Login required' });
-    const myRooms = (db.rooms || []).filter(
-      (r) => r.members?.some((m) => m.id === user.id) || r.code === 'ROOM204'
-    );
+    const myRooms = (db.rooms || []).filter((r) => r.members?.some((m) => m.id === user.id));
     return sendJson(res, 200, { rooms: myRooms });
   }
 
@@ -947,15 +953,33 @@ async function handleApi(req, res, pathname) {
     });
   }
 
-  // Elections: List all elections + user's own nominations & super-votes
+  // Elections: List active elections (created or joined) + past winners + user's own nominations & super-votes
   if (req.method === 'GET' && pathname === '/api/elections') {
     const user = getAuthUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Login required' });
     const deviceId = getDeviceId(req);
-    const elections = (db.elections || []).map((e) => sanitizeElectionForUser(e, user.id, deviceId));
+    const visibleRaw = (db.elections || []).filter(
+      (e) =>
+        user.role === 'admin' ||
+        e.createdById === user.id ||
+        e.joinedByUserIds?.includes(user.id) ||
+        e.votedUserIds?.includes(user.id)
+    );
+    const beforeSnapshot = JSON.stringify(
+      visibleRaw.map((e) => ({ id: e.id, isOpen: e.isOpen, winner: Boolean(e.winner) }))
+    );
+    const sanitizedList = visibleRaw.map((e) => sanitizeElectionForUser(e, user.id, deviceId));
+    const afterSnapshot = JSON.stringify(
+      visibleRaw.map((e) => ({ id: e.id, isOpen: e.isOpen, winner: Boolean(e.winner) }))
+    );
+    if (beforeSnapshot !== afterSnapshot) {
+      writeDb(db);
+    }
+    const elections = sanitizedList.filter((e) => !e.winner);
+    const pastWinners = sanitizedList.filter((e) => Boolean(e.winner));
     const myNominations = (db.nominations || []).filter((n) => n.userId === user.id);
     const mySuperVotes = (db.superVotes || []).filter((sv) => sv.userId === user.id);
-    return sendJson(res, 200, { elections, myNominations, mySuperVotes });
+    return sendJson(res, 200, { elections, pastWinners, myNominations, mySuperVotes });
   }
 
   // Fun Contests: Submit ₹10 Super-Vote / Fan Support (+5 Points once approved)
@@ -1047,7 +1071,7 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 201, { nomination });
   }
 
-  // Elections: Find by Join Code
+  // Elections: Find by Join Code (auto-adds customer to joinedByUserIds)
   const codeMatch = pathname.match(/^\/api\/elections\/code\/([^/]+)$/);
   if (req.method === 'GET' && codeMatch) {
     const user = getAuthUser(req, db);
@@ -1056,7 +1080,13 @@ async function handleApi(req, res, pathname) {
     const deviceId = getDeviceId(req);
     const election = (db.elections || []).find((e) => e.joinCode.toUpperCase() === code);
     if (!election) return sendJson(res, 404, { error: `Election code "${code}" nahi mila!` });
-    return sendJson(res, 200, { election: sanitizeElectionForUser(election, user.id, deviceId) });
+    election.joinedByUserIds = election.joinedByUserIds || [];
+    if (!election.joinedByUserIds.includes(user.id)) {
+      election.joinedByUserIds.push(user.id);
+    }
+    const sanitized = sanitizeElectionForUser(election, user.id, deviceId);
+    writeDb(db);
+    return sendJson(res, 200, { election: sanitized, announced: Boolean(sanitized.winner) });
   }
 
   // Elections: Create new College/School Election (Requires Premium+ ₹499 or Admin)
@@ -1097,6 +1127,7 @@ async function handleApi(req, res, pathname) {
       joinCode = generateJoinCode();
     }
 
+    const schedule = getNextDayElevenWindow();
     const election = {
       id: `elec-${Date.now()}`,
       kind,
@@ -1108,8 +1139,10 @@ async function handleApi(req, res, pathname) {
       createdById: user.id,
       createdByName: user.name,
       isOpen: true,
-      closesAt: getNextSevenPmIso(),
+      closesAt: schedule.closesAt,
+      winnerAt: schedule.winnerAt,
       createdAt: new Date().toISOString(),
+      joinedByUserIds: [user.id],
       votedUserIds: [],
       votedDeviceIds: [],
       votedRollNos: [],
@@ -1210,7 +1243,9 @@ async function handleApi(req, res, pathname) {
       election.winner = computeWinner(election);
     } else {
       delete election.winner;
-      election.closesAt = getNextSevenPmIso();
+      const schedule = getNextDayElevenWindow();
+      election.closesAt = schedule.closesAt;
+      election.winnerAt = schedule.winnerAt;
     }
     writeDb(db);
     const deviceId = getDeviceId(req);

@@ -54,13 +54,16 @@ function generateLocalReferralCode(name = 'BRO') {
   return `BRO-${clean}${suffix}`;
 }
 
-function getNextSevenPmIso(fromDate = new Date()) {
-  const target = new Date(fromDate);
-  target.setHours(19, 0, 0, 0);
-  if (target.getTime() <= fromDate.getTime() + 5 * 60 * 1000) {
-    target.setDate(target.getDate() + 1);
-  }
-  return target.toISOString();
+function getNextDayElevenWindow(fromDate = new Date()) {
+  const closes = new Date(fromDate);
+  closes.setDate(closes.getDate() + 1);
+  closes.setHours(11, 0, 0, 0);
+  const winner = new Date(closes);
+  winner.setMinutes(Math.floor(Math.random() * 31));
+  return {
+    closesAt: closes.toISOString(),
+    winnerAt: winner.toISOString(),
+  };
 }
 
 function computeLocalWinner(election) {
@@ -82,177 +85,24 @@ function computeLocalWinner(election) {
 }
 
 function syncLocalElectionSchedule(election) {
-  if (!election.closesAt) {
-    election.closesAt = getNextSevenPmIso(new Date(election.createdAt || Date.now()));
+  if (!election.closesAt || !election.winnerAt) {
+    const win = getNextDayElevenWindow(new Date(election.createdAt || Date.now()));
+    if (!election.closesAt) election.closesAt = win.closesAt;
+    if (!election.winnerAt) election.winnerAt = win.winnerAt;
   }
-  if (election.isOpen && Date.now() >= new Date(election.closesAt).getTime()) {
+  const now = Date.now();
+  const closesTime = new Date(election.closesAt).getTime();
+  const winnerTime = new Date(election.winnerAt).getTime();
+  if (election.isOpen && now >= closesTime) {
     election.isOpen = false;
   }
-  if (!election.isOpen && !election.winner) {
+  if (!election.isOpen && !election.winner && now >= winnerTime) {
     election.winner = computeLocalWinner(election);
   }
   if (election.isOpen && election.winner) {
     delete election.winner;
   }
   return election;
-}
-
-function createDefaultLocalElection() {
-  return {
-    id: 'elec-campus-demo',
-    kind: 'official',
-    requireRollNo: true,
-    joinCode: 'CAMPUS1',
-    title: 'College Tech Fest & CR Election',
-    orgName: 'National Campus Demo',
-    position: 'Student Council President',
-    createdById: 'usr-admin-1',
-    createdByName: 'Arjun Gojiya',
-    isOpen: true,
-    closesAt: getNextSevenPmIso(),
-    createdAt: new Date().toISOString(),
-    votedUserIds: [],
-    votedDeviceIds: [],
-    votedRollNos: [],
-    receiptsByUser: {},
-    candidates: [
-      {
-        id: 'cand-1',
-        name: 'Kabir Mehta',
-        badge: 'TY BCA • Tech',
-        tagline: 'Free Wi-Fi upgrade, coding hackathons & night canteen!',
-        emoji: '🚀',
-        votes: 14,
-      },
-      {
-        id: 'cand-2',
-        name: 'Ananya Patel',
-        badge: 'SY BCom • Cultural',
-        tagline: 'Biggest Annual Fest, DJ Night & Sports League!',
-        emoji: '🎤',
-        votes: 18,
-      },
-      {
-        id: 'cand-3',
-        name: 'Devansh Joshi',
-        badge: 'TY BSc • Sports',
-        tagline: 'New cricket turf slots & exam break lounge!',
-        emoji: '🏆',
-        votes: 9,
-      },
-    ],
-  };
-}
-
-function createDefaultFunContest() {
-  return {
-    id: 'fun-campus-king',
-    kind: 'fun',
-    joinCode: 'KING26',
-    title: 'Who Will Be Campus King? 👑',
-    orgName: 'Campus Fun Battle',
-    position: 'Campus King 2026',
-    createdById: 'usr-admin-1',
-    createdByName: 'Arjun Gojiya',
-    isOpen: true,
-    closesAt: getNextSevenPmIso(),
-    createdAt: new Date().toISOString(),
-    votedUserIds: [],
-    votedDeviceIds: [],
-    receiptsByUser: {},
-    candidates: [
-      {
-        id: 'king-1',
-        name: 'Aryan Verma',
-        badge: 'Mr. Vibe • TY BBA',
-        tagline: 'Full swag, fest hype & hostel legend!',
-        emoji: '👑',
-        votes: 22,
-        superVotes: 3,
-      },
-      {
-        id: 'king-2',
-        name: 'Siddharth Rao',
-        badge: 'DJ & Gamer • SY BCA',
-        tagline: 'BGMI champion + campus night DJ!',
-        emoji: '🎧',
-        votes: 19,
-        superVotes: 2,
-      },
-      {
-        id: 'king-3',
-        name: 'Zoya Khan',
-        badge: 'Stage Queen • TY BA',
-        tagline: 'Best host, fashion icon & drama club lead!',
-        emoji: '✨',
-        votes: 25,
-        superVotes: 4,
-      },
-    ],
-  };
-}
-
-function createDefaultConfessions() {
-  return [
-    {
-      id: 'conf-1',
-      college: 'Campus Buzz',
-      tag: 'Crush ❤️',
-      text: 'Library ke 2nd floor par jo hamesha iced coffee aur hoodie mein baithta hai — bhai tu DSA se zyada distracting hai 👀',
-      alias: 'Anonymous Panda #14',
-      authorId: 'usr-cust-demo',
-      isHighlighted: true,
-      likes: 19,
-      likedByUserIds: [],
-      createdAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: 'conf-2',
-      college: 'Campus Buzz',
-      tag: 'Meme 😂',
-      text: 'Canteen ke samosa wale bhaiya ne aaj UPI scanner pe likha: "Udhar bandh, BroCheck pe split karo!" 💀',
-      alias: 'Anonymous Tiger #88',
-      authorId: 'usr-cust-demo',
-      isHighlighted: false,
-      likes: 12,
-      likedByUserIds: [],
-      createdAt: new Date(Date.now() - 7 * 3600 * 1000).toISOString(),
-    },
-  ];
-}
-
-function createDefaultRooms() {
-  return [
-    {
-      id: 'room-demo-204',
-      code: 'ROOM204',
-      name: 'Hostel Room 204',
-      members: [
-        { id: 'usr-cust-demo', name: 'Rohan' },
-        { id: 'mem-kabir', name: 'Kabir' },
-        { id: 'mem-aarav', name: 'Aarav' },
-      ],
-      expenses: [
-        {
-          id: 'rexp-1',
-          title: 'Monthly Hostel Wi-Fi',
-          amount: 900,
-          paidById: 'usr-cust-demo',
-          paidByName: 'Rohan',
-          createdAt: new Date(Date.now() - 12 * 3600 * 1000).toISOString(),
-        },
-        {
-          id: 'rexp-2',
-          title: 'Midnight Maggi & Cold Drink',
-          amount: 300,
-          paidById: 'mem-kabir',
-          paidByName: 'Kabir',
-          createdAt: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
-        },
-      ],
-      createdAt: new Date().toISOString(),
-    },
-  ];
 }
 
 function loadLocalDb() {
@@ -264,11 +114,9 @@ function loadLocalDb() {
         parsed.settings = { ...(parsed.settings || {}), superVotePrice: 10 };
       }
       if (!Array.isArray(parsed.superVotes)) parsed.superVotes = [];
-      if (!Array.isArray(parsed.confessions)) parsed.confessions = createDefaultConfessions();
-      if (!Array.isArray(parsed.rooms)) parsed.rooms = createDefaultRooms();
-      if (!parsed.elections?.some((e) => e.kind === 'fun')) {
-        parsed.elections = [...(parsed.elections || []), createDefaultFunContest()];
-      }
+      if (!Array.isArray(parsed.confessions)) parsed.confessions = [];
+      if (!Array.isArray(parsed.rooms)) parsed.rooms = [];
+      if (!Array.isArray(parsed.elections)) parsed.elections = [];
       return parsed;
     }
   } catch {
@@ -297,29 +145,13 @@ function loadLocalDb() {
         passHash: ADMIN_SHA256,
         createdAt: new Date().toISOString(),
       },
-      {
-        id: 'usr-cust-demo',
-        name: 'Rohan Sharma',
-        email: 'rohan@brocheck.in',
-        role: 'customer',
-        tier: 'free',
-        isPro: false,
-        isProPlus: false,
-        referralCode: 'BRO-ROHAN',
-        referralCount: 0,
-        streakDays: 4,
-        xp: 220,
-        demoPlainHint: 'Demo1234!',
-        passHash: DEMO_SHA256,
-        createdAt: new Date().toISOString(),
-      },
     ],
     payments: [],
     nominations: [],
     superVotes: [],
-    confessions: createDefaultConfessions(),
-    rooms: createDefaultRooms(),
-    elections: [createDefaultLocalElection(), createDefaultFunContest()],
+    confessions: [],
+    rooms: [],
+    elections: [],
   };
   localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(initial));
   return initial;
@@ -380,6 +212,7 @@ function sanitizeElection(election, userId, deviceId) {
     createdByName: election.createdByName,
     isOpen: election.isOpen,
     closesAt: election.closesAt,
+    winnerAt: election.winnerAt || null,
     winner: election.winner || null,
     createdAt: election.createdAt,
     candidates: election.candidates,
@@ -577,8 +410,18 @@ async function localRequest(path, options = {}) {
   if (path === '/api/elections' && (!options.method || options.method === 'GET')) {
     const user = getLocalSessionUser(db);
     if (!user) throw new Error('Login required');
+    const visibleRaw = (db.elections || []).filter(
+      (e) =>
+        user.role === 'admin' ||
+        e.createdById === user.id ||
+        e.joinedByUserIds?.includes(user.id) ||
+        e.votedUserIds?.includes(user.id)
+    );
+    const sanitizedList = visibleRaw.map((e) => sanitizeElection(e, user.id, deviceId));
+    saveLocalDb(db);
     return {
-      elections: (db.elections || []).map((e) => sanitizeElection(e, user.id, deviceId)),
+      elections: sanitizedList.filter((e) => !e.winner),
+      pastWinners: sanitizedList.filter((e) => Boolean(e.winner)),
       myNominations: (db.nominations || []).filter((n) => n.userId === user.id),
       mySuperVotes: (db.superVotes || []).filter((sv) => sv.userId === user.id),
     };
@@ -661,7 +504,13 @@ async function localRequest(path, options = {}) {
     const code = decodeURIComponent(codeMatch[1]).trim().toUpperCase();
     const elec = (db.elections || []).find((e) => e.joinCode.toUpperCase() === code);
     if (!elec) throw new Error(`Election code "${code}" nahi mila!`);
-    return { election: sanitizeElection(elec, user.id, deviceId) };
+    elec.joinedByUserIds = elec.joinedByUserIds || [];
+    if (!elec.joinedByUserIds.includes(user.id)) {
+      elec.joinedByUserIds.push(user.id);
+    }
+    const sanitized = sanitizeElection(elec, user.id, deviceId);
+    saveLocalDb(db);
+    return { election: sanitized, announced: Boolean(sanitized.winner) };
   }
 
   if (path === '/api/elections' && options.method === 'POST') {
@@ -685,6 +534,7 @@ async function localRequest(path, options = {}) {
       throw new Error('Election title aur kam se kam 2 candidates daalein.');
     }
     const joinCode = 'BC' + Math.random().toString(16).slice(2, 6).toUpperCase();
+    const schedule = getNextDayElevenWindow();
     const elec = {
       id: `elec-${Date.now()}`,
       kind: body.kind === 'fun' ? 'fun' : 'official',
@@ -696,8 +546,10 @@ async function localRequest(path, options = {}) {
       createdById: user.id,
       createdByName: user.name,
       isOpen: true,
-      closesAt: getNextSevenPmIso(),
+      closesAt: schedule.closesAt,
+      winnerAt: schedule.winnerAt,
       createdAt: new Date().toISOString(),
+      joinedByUserIds: [user.id],
       votedUserIds: [],
       votedDeviceIds: [],
       votedRollNos: [],
@@ -768,7 +620,9 @@ async function localRequest(path, options = {}) {
       elec.winner = computeLocalWinner(elec);
     } else {
       delete elec.winner;
-      elec.closesAt = getNextSevenPmIso();
+      const schedule = getNextDayElevenWindow();
+      elec.closesAt = schedule.closesAt;
+      elec.winnerAt = schedule.winnerAt;
     }
     saveLocalDb(db);
     return { election: sanitizeElection(elec, user.id, deviceId) };
@@ -951,7 +805,15 @@ async function localRequest(path, options = {}) {
         college: u.college || 'Campus Bro',
         referralCount: u.referralCount || 0,
       }));
-    const funContest = (db.elections || []).find((e) => e.kind === 'fun');
+    const funContest = (db.elections || []).find(
+      (e) =>
+        e.kind === 'fun' &&
+        !e.winner &&
+        (user.role === 'admin' ||
+          e.createdById === user.id ||
+          e.joinedByUserIds?.includes(user.id) ||
+          e.votedUserIds?.includes(user.id))
+    );
     const topKings = (funContest?.candidates || [])
       .slice()
       .sort((a, b) => Number(b.votes || 0) - Number(a.votes || 0))
@@ -1031,9 +893,7 @@ async function localRequest(path, options = {}) {
   if (path === '/api/rooms' && (!options.method || options.method === 'GET')) {
     const user = getLocalSessionUser(db);
     if (!user) throw new Error('Login required');
-    const myRooms = (db.rooms || []).filter(
-      (r) => r.members?.some((m) => m.id === user.id) || r.code === 'ROOM204'
-    );
+    const myRooms = (db.rooms || []).filter((r) => r.members?.some((m) => m.id === user.id));
     return { rooms: myRooms };
   }
 

@@ -284,7 +284,7 @@ export function BuzzTab({ user, showToast }) {
                 <h3>
                   <Crown size={16} style={{ color: '#fde68a' }} /> Campus King Leaders
                 </h3>
-                <span className="muted-tag">KING26</span>
+                <span className="muted-tag">Live Fun Contest</span>
               </div>
               <div className="admin-list">
                 {leaderboard.topKings.map((k, idx) => (

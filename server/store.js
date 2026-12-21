@@ -79,13 +79,20 @@ export function generateReferralCode(name = 'BRO', seed = '') {
   return `BRO-${clean}${suffix}`;
 }
 
-export function getNextSevenPmIso(fromDate = new Date()) {
-  const target = new Date(fromDate);
-  target.setHours(19, 0, 0, 0); // 7:00 PM local time
-  if (target.getTime() <= fromDate.getTime() + 5 * 60 * 1000) {
-    target.setDate(target.getDate() + 1);
-  }
-  return target.toISOString();
+export function getNextDayElevenWindow(fromDate = new Date()) {
+  const closeDate = new Date(fromDate);
+  closeDate.setDate(closeDate.getDate() + 1);
+  closeDate.setHours(11, 0, 0, 0);
+
+  const announceDate = new Date(closeDate);
+  // Automatically declare between 11:00 AM and 11:30 AM next day
+  const offsetMinutes = crypto.randomInt(0, 31);
+  announceDate.setMinutes(offsetMinutes, 0, 0);
+
+  return {
+    closesAt: closeDate.toISOString(),
+    winnerAt: announceDate.toISOString(),
+  };
 }
 
 export function computeWinner(election) {
@@ -108,13 +115,16 @@ export function computeWinner(election) {
 }
 
 export function syncElectionSchedule(election) {
-  if (!election.closesAt) {
-    election.closesAt = getNextSevenPmIso(new Date(election.createdAt || Date.now()));
+  if (!election.closesAt || !election.winnerAt) {
+    const win = getNextDayElevenWindow(new Date(election.createdAt || Date.now()));
+    if (!election.closesAt) election.closesAt = win.closesAt;
+    if (!election.winnerAt) election.winnerAt = win.winnerAt;
   }
-  if (election.isOpen && Date.now() >= new Date(election.closesAt).getTime()) {
+  const now = Date.now();
+  if (election.isOpen && now >= new Date(election.closesAt).getTime()) {
     election.isOpen = false;
   }
-  if (!election.isOpen && !election.winner) {
+  if (!election.isOpen && !election.winner && now >= new Date(election.winnerAt).getTime()) {
     election.winner = computeWinner(election);
   }
   if (election.isOpen && election.winner) {
@@ -281,64 +291,9 @@ function createInitialDb() {
     superVotes: [],
     autoVerifyLogs: [],
     resetTokens: {},
-    confessions: [
-      {
-        id: 'conf-1',
-        college: 'Campus Buzz',
-        tag: 'Crush ❤️',
-        text: 'Library ke 2nd floor par jo hamesha iced coffee aur hoodie mein baithta hai — bhai tu DSA se zyada distracting hai 👀',
-        alias: 'Anonymous Panda #14',
-        authorId: 'usr-cust-demo',
-        isHighlighted: true,
-        likes: 19,
-        likedByUserIds: [],
-        createdAt: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
-      },
-      {
-        id: 'conf-2',
-        college: 'Campus Buzz',
-        tag: 'Meme 😂',
-        text: 'Canteen ke samosa wale bhaiya ne aaj UPI scanner pe likha: "Udhar bandh, BroCheck pe split karo!" 💀',
-        alias: 'Anonymous Tiger #88',
-        authorId: 'usr-cust-demo',
-        isHighlighted: false,
-        likes: 12,
-        likedByUserIds: [],
-        createdAt: new Date(Date.now() - 7 * 3600 * 1000).toISOString(),
-      },
-    ],
-    rooms: [
-      {
-        id: 'room-demo-204',
-        code: 'ROOM204',
-        name: 'Hostel Room 204',
-        members: [
-          { id: 'usr-cust-demo', name: 'Rohan' },
-          { id: 'mem-kabir', name: 'Kabir' },
-          { id: 'mem-aarav', name: 'Aarav' },
-        ],
-        expenses: [
-          {
-            id: 'rexp-1',
-            title: 'Monthly Hostel Wi-Fi',
-            amount: 900,
-            paidById: 'usr-cust-demo',
-            paidByName: 'Rohan',
-            createdAt: new Date(Date.now() - 12 * 3600 * 1000).toISOString(),
-          },
-          {
-            id: 'rexp-2',
-            title: 'Midnight Maggi & Cold Drink',
-            amount: 300,
-            paidById: 'mem-kabir',
-            paidByName: 'Kabir',
-            createdAt: new Date(Date.now() - 4 * 3600 * 1000).toISOString(),
-          },
-        ],
-        createdAt: new Date().toISOString(),
-      },
-    ],
-    elections: [createSampleElection(), createSampleFunContest()],
+    confessions: [],
+    rooms: [],
+    elections: [],
   };
 }
 
@@ -374,11 +329,11 @@ export function readDb() {
     dirty = true;
   }
   if (!Array.isArray(db.confessions)) {
-    db.confessions = createInitialDb().confessions;
+    db.confessions = [];
     dirty = true;
   }
   if (!Array.isArray(db.rooms)) {
-    db.rooms = createInitialDb().rooms;
+    db.rooms = [];
     dirty = true;
   }
   if (!db.settings.proPlusPrice) {
@@ -401,19 +356,16 @@ export function readDb() {
     db.resetTokens = {};
     dirty = true;
   }
-  if (!Array.isArray(db.elections) || db.elections.length === 0) {
-    db.elections = [createSampleElection(), createSampleFunContest()];
+  if (!Array.isArray(db.elections)) {
+    db.elections = [];
     dirty = true;
   } else {
-    if (!db.elections.some((e) => e.kind === 'fun')) {
-      db.elections.push(createSampleFunContest());
-      dirty = true;
-    }
     db.elections.forEach((e) => {
       const prevOpen = e.isOpen;
-      const hadCloses = Boolean(e.closesAt);
+      const hadCloses = Boolean(e.closesAt && e.winnerAt);
+      const prevWin = Boolean(e.winner);
       syncElectionSchedule(e);
-      if (e.isOpen !== prevOpen || !hadCloses) dirty = true;
+      if (e.isOpen !== prevOpen || !hadCloses || Boolean(e.winner) !== prevWin) dirty = true;
     });
   }
 
@@ -501,6 +453,7 @@ export function sanitizeElectionForUser(election, userId, deviceId) {
     createdByName: election.createdByName,
     isOpen: election.isOpen,
     closesAt: election.closesAt,
+    winnerAt: election.winnerAt,
     winner: election.winner || null,
     createdAt: election.createdAt,
     candidates: election.candidates,
