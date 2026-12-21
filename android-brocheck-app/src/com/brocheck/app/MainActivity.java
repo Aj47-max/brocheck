@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Build;
@@ -13,6 +14,7 @@ import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.View;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -54,6 +56,7 @@ public class MainActivity extends Activity {
         settings.setJavaScriptCanOpenWindowsAutomatically(true);
 
         CookieManager.getInstance().setAcceptCookie(true);
+        webView.addJavascriptInterface(new BroNativeBackup(), "BroNativeBackup");
 
         webView.setWebViewClient(new WebViewClient() {
             @Override
@@ -138,11 +141,44 @@ public class MainActivity extends Activity {
         }
         if ("upi".equals(scheme) || "tez".equals(scheme) || "phonepe".equals(scheme)
                 || "paytmmp".equals(scheme) || "whatsapp".equals(scheme)
-                || "wa.me".equals(host) || "api.whatsapp.com".equals(host)) {
+                || "wa.me".equals(host) || "api.whatsapp.com".equals(host)
+                || "http".equals(scheme) || "https".equals(scheme)) {
             openExternal(uri);
             return true;
         }
         return false;
+    }
+
+    private class BroNativeBackup {
+        private static final String PREFS_NAME = "brocheck_persist";
+        private static final String KEY_DB = "standalone_db_json";
+
+        @JavascriptInterface
+        public void saveDb(String json) {
+            if (json == null) return;
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            prefs.edit().putString(KEY_DB, json).apply();
+        }
+
+        @JavascriptInterface
+        public String loadDb() {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            return prefs.getString(KEY_DB, "");
+        }
+
+        @JavascriptInterface
+        public void saveUserState(String key, String json) {
+            if (key == null || json == null) return;
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            prefs.edit().putString("state_" + key, json).apply();
+        }
+
+        @JavascriptInterface
+        public String loadUserState(String key) {
+            if (key == null) return "";
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            return prefs.getString("state_" + key, "");
+        }
     }
 
     private void openExternal(Uri uri) {

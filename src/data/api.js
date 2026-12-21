@@ -109,7 +109,14 @@ function syncLocalElectionSchedule(election) {
 
 function loadLocalDb() {
   try {
-    const raw = localStorage.getItem(LOCAL_DB_KEY);
+    let raw = localStorage.getItem(LOCAL_DB_KEY);
+    if (!raw && window.BroNativeBackup?.loadDb) {
+      const nativeRaw = window.BroNativeBackup.loadDb();
+      if (nativeRaw) {
+        raw = nativeRaw;
+        localStorage.setItem(LOCAL_DB_KEY, raw);
+      }
+    }
     if (raw) {
       const parsed = JSON.parse(raw);
       if (!parsed.settings?.superVotePrice) {
@@ -177,12 +184,20 @@ function loadLocalDb() {
 }
 
 function saveLocalDb(db) {
-  localStorage.setItem(LOCAL_DB_KEY, JSON.stringify(db));
+  const serialized = JSON.stringify(db);
+  localStorage.setItem(LOCAL_DB_KEY, serialized);
+  try {
+    if (window.BroNativeBackup?.saveDb) {
+      window.BroNativeBackup.saveDb(serialized);
+    }
+  } catch {
+    // ignore native backup errors
+  }
 }
 
 function sanitize(u) {
   if (!u) return null;
-  const { passHash, demoPlainHint, ...safe } = u;
+  const { passHash, demoPlainHint, appState, ...safe } = u;
   const tier = safe.tier || (safe.isProPlus ? 'pro_plus' : safe.isPro ? 'pro' : 'free');
   const tempProActive = Boolean(
     safe.proExpiresAt && new Date(safe.proExpiresAt).getTime() > Date.now()
@@ -357,7 +372,12 @@ async function localRequest(path, options = {}) {
     }
     db.users.push(newUser);
     saveLocalDb(db);
-    return { token: `local:${newUser.id}`, user: sanitize(newUser), settings: db.settings };
+    return {
+      token: `local:${newUser.id}`,
+      user: sanitize(newUser),
+      appState: newUser.appState || null,
+      settings: db.settings,
+    };
   }
 
   if (path === '/api/auth/login') {
@@ -372,13 +392,18 @@ async function localRequest(path, options = {}) {
     if (body.role === 'admin' && user.role !== 'admin') {
       throw new Error('Ye account Admin nahi hai.');
     }
-    return { token: `local:${user.id}`, user: sanitize(user), settings: db.settings };
+    return {
+      token: `local:${user.id}`,
+      user: sanitize(user),
+      appState: user.appState || null,
+      settings: db.settings,
+    };
   }
 
   if (path === '/api/auth/me') {
     const user = getLocalSessionUser(db);
     if (!user) throw new Error('Unauthorized');
-    return { user: sanitize(user), settings: db.settings };
+    return { user: sanitize(user), appState: user.appState || null, settings: db.settings };
   }
 
   if (path === '/api/auth/forgot-password') {
@@ -441,6 +466,29 @@ async function localRequest(path, options = {}) {
     }
     saveLocalDb(db);
     return { user: sanitize(user) };
+  }
+
+  if (path === '/api/auth/state') {
+    const user = getLocalSessionUser(db);
+    if (!user) throw new Error('Unauthorized');
+    const prevState = user.appState || {};
+    const nextProfile =
+      body.profile && typeof body.profile === 'object' ? body.profile : prevState.profile || {};
+    user.appState = {
+      profile: nextProfile,
+      expenses: Array.isArray(body.expenses) ? body.expenses : prevState.expenses || [],
+      splits: Array.isArray(body.splits) ? body.splits : prevState.splits || [],
+      goals: Array.isArray(body.goals) ? body.goals : prevState.goals || [],
+      updatedAt: String(body.updatedAt || new Date().toISOString()),
+    };
+    if (typeof nextProfile.streakDays === 'number') {
+      user.streakDays = Math.max(0, Math.round(nextProfile.streakDays));
+    }
+    if (typeof nextProfile.xp === 'number') {
+      user.xp = Math.max(0, Math.round(nextProfile.xp));
+    }
+    saveLocalDb(db);
+    return { ok: true, appState: user.appState };
   }
 
   if (path === '/api/payments/submit') {
@@ -1100,6 +1148,8 @@ export const api = {
     request('/api/auth/change-password', { method: 'POST', body: JSON.stringify(payload) }),
   updateProfile: (payload) =>
     request('/api/auth/profile', { method: 'POST', body: JSON.stringify(payload) }),
+  saveUserState: (payload) =>
+    request('/api/auth/state', { method: 'POST', body: JSON.stringify(payload) }),
   submitPayment: (payload) =>
     request('/api/payments/submit', { method: 'POST', body: JSON.stringify(payload) }),
   myPayments: () => request('/api/payments/my'),

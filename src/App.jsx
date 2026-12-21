@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Home, Users, Target, Sparkles, Settings, Crown, ShieldCheck, User, Vote, Flame } from 'lucide-react';
 import { BroCheckLogo } from './components/BroCheckLogo';
 import { HomeTab } from './components/HomeTab';
@@ -15,7 +15,7 @@ import { generateRoast } from './data/roastEngine';
 import {
   DEMO_STATE,
   createFreshStudentState,
-  loadStateForUser,
+  mergeUserState,
   saveStateForUser,
   computeDailyCheckIn,
   getTodayKey,
@@ -42,6 +42,7 @@ export default function App() {
   const [checkoutPlan, setCheckoutPlan] = useState('pro_plus');
   const [toast, setToast] = useState('');
   const [affiliateDeals, setAffiliateDeals] = useState([]);
+  const hydratedUserRef = useRef('');
 
   const [settings, setSettings] = useState({
     merchantUpiId: 'ahirarjun47-8@oksbi',
@@ -53,11 +54,15 @@ export default function App() {
     sponsorBanner: { enabled: false },
   });
 
-  // Persist user data only when authenticated
+  // Persist user data locally & sync to server/account whenever authenticated
   useEffect(() => {
-    if (authUser) {
-      saveStateForUser(authUser, state);
-    }
+    if (!authUser || hydratedUserRef.current !== authUser.id) return;
+    const stamped = { ...state, updatedAt: new Date().toISOString() };
+    saveStateForUser(authUser, stamped);
+    const timer = setTimeout(() => {
+      api.saveUserState(stamped).catch(() => {});
+    }, 450);
+    return () => clearTimeout(timer);
   }, [authUser, state]);
 
   const showToast = useCallback((msg) => {
@@ -86,8 +91,10 @@ export default function App() {
       api
         .me()
         .then((res) => {
+          const merged = mergeUserState(res.user, res.appState);
+          hydratedUserRef.current = res.user.id;
           setAuthUser(res.user);
-          setState(loadStateForUser(res.user));
+          setState(merged);
           if (res.settings) setSettings(res.settings);
           if (urlVoteCode) {
             setActiveTab('vote');
@@ -106,8 +113,10 @@ export default function App() {
 
   function handleAuthSuccess(data) {
     setStoredToken(data.token);
+    const merged = mergeUserState(data.user, data.appState);
+    hydratedUserRef.current = data.user.id;
     setAuthUser(data.user);
-    setState(loadStateForUser(data.user));
+    setState(merged);
     if (data.settings) setSettings(data.settings);
     const urlVoteCode = new URLSearchParams(window.location.search).get('vote');
     if (urlVoteCode) {
@@ -123,6 +132,12 @@ export default function App() {
   }
 
   function handleLogout() {
+    if (authUser) {
+      const stamped = { ...state, updatedAt: new Date().toISOString() };
+      saveStateForUser(authUser, stamped);
+      api.saveUserState(stamped).catch(() => {});
+    }
+    hydratedUserRef.current = '';
     setStoredToken('');
     setAuthUser(null);
     setState(createFreshStudentState());

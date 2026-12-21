@@ -836,6 +836,7 @@ async function handleApi(req, res, pathname) {
     return sendJson(res, 201, {
       token,
       user: sanitizeUser(newUser),
+      appState: newUser.appState || null,
       settings: db.settings,
       referralRewarded,
     });
@@ -862,14 +863,23 @@ async function handleApi(req, res, pathname) {
     }
 
     const token = signToken({ id: user.id, role: user.role });
-    return sendJson(res, 200, { token, user: sanitizeUser(user), settings: db.settings });
+    return sendJson(res, 200, {
+      token,
+      user: sanitizeUser(user),
+      appState: user.appState || null,
+      settings: db.settings,
+    });
   }
 
   // Current user session
   if (req.method === 'GET' && pathname === '/api/auth/me') {
     const user = getAuthUser(req, db);
     if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
-    return sendJson(res, 200, { user: sanitizeUser(user), settings: db.settings });
+    return sendJson(res, 200, {
+      user: sanitizeUser(user),
+      appState: user.appState || null,
+      settings: db.settings,
+    });
   }
 
   // Forgot Password: Request 6-digit Reset Code (Real Email via SMTP/Resend, or demo fallback)
@@ -983,6 +993,32 @@ async function handleApi(req, res, pathname) {
     }
     writeDb(db);
     return sendJson(res, 200, { user: sanitizeUser(user) });
+  }
+
+  // Save/Sync user's expenses, splits, goals & profile state to account
+  if (req.method === 'POST' && pathname === '/api/auth/state') {
+    const user = getAuthUser(req, db);
+    if (!user) return sendJson(res, 401, { error: 'Unauthorized' });
+
+    const body = await readBody(req);
+    const prevState = user.appState || {};
+    const nextProfile =
+      body.profile && typeof body.profile === 'object' ? body.profile : prevState.profile || {};
+    user.appState = {
+      profile: nextProfile,
+      expenses: Array.isArray(body.expenses) ? body.expenses : prevState.expenses || [],
+      splits: Array.isArray(body.splits) ? body.splits : prevState.splits || [],
+      goals: Array.isArray(body.goals) ? body.goals : prevState.goals || [],
+      updatedAt: String(body.updatedAt || new Date().toISOString()),
+    };
+    if (typeof nextProfile.streakDays === 'number') {
+      user.streakDays = Math.max(0, Math.round(nextProfile.streakDays));
+    }
+    if (typeof nextProfile.xp === 'number') {
+      user.xp = Math.max(0, Math.round(nextProfile.xp));
+    }
+    writeDb(db);
+    return sendJson(res, 200, { ok: true, appState: user.appState });
   }
 
   // Customer submits UPI subscription payment (UTR optional when using Auto-Verify)

@@ -431,7 +431,7 @@ export function writeDb(db) {
 
 export function sanitizeUser(user) {
   if (!user) return null;
-  const { passwordHash, ...safe } = user;
+  const { passwordHash, appState, ...safe } = user;
   const tier = safe.tier || (safe.isProPlus ? 'pro_plus' : safe.isPro ? 'pro' : 'free');
   const tempProActive = Boolean(
     safe.proExpiresAt && new Date(safe.proExpiresAt).getTime() > Date.now()

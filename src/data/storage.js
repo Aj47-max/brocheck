@@ -113,14 +113,28 @@ export function getStateKeyForUser(user) {
   return user?.id ? `brocheck_user_state_${user.id}` : 'brocheck_user_state_guest';
 }
 
-export function loadStateForUser(user) {
-  const key = getStateKeyForUser(user);
-  const fallback = createFreshStudentState(user?.name || 'Student');
+export function getEmailStateKeyForUser(user) {
+  const email = String(user?.email || '').trim().toLowerCase();
+  return email ? `brocheck_user_state_email_${email}` : '';
+}
 
+export function normalizeStreakOnLoad(profile = {}) {
+  const today = getTodayKey();
+  const yesterday = getYesterdayKey();
+  const lastDate = profile.lastCheckInDate || null;
+  const active = Boolean(lastDate && (lastDate === today || lastDate === yesterday));
+  return {
+    ...profile,
+    streakDays: active ? Number(profile.streakDays || 0) : 0,
+    bestStreak: Math.max(Number(profile.bestStreak || 0), Number(profile.streakDays || 0)),
+  };
+}
+
+function parseStoredStateJson(raw, fallback) {
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw);
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== 'object') return null;
     return {
       ...fallback,
       ...parsed,
@@ -128,15 +142,85 @@ export function loadStateForUser(user) {
       expenses: Array.isArray(parsed.expenses) ? parsed.expenses : fallback.expenses,
       splits: Array.isArray(parsed.splits) ? parsed.splits : fallback.splits,
       goals: Array.isArray(parsed.goals) ? parsed.goals : fallback.goals,
+      updatedAt: parsed.updatedAt || null,
     };
   } catch {
-    return fallback;
+    return null;
   }
+}
+
+function countStateItems(st) {
+  if (!st) return 0;
+  return (st.expenses?.length || 0) + (st.splits?.length || 0) + (st.goals?.length || 0);
+}
+
+export function loadStateForUser(user) {
+  const key = getStateKeyForUser(user);
+  const emailKey = getEmailStateKeyForUser(user);
+  const fallback = createFreshStudentState(user?.name || 'Student');
+
+  const candidates = [
+    parseStoredStateJson(localStorage.getItem(key), fallback),
+    emailKey ? parseStoredStateJson(localStorage.getItem(emailKey), fallback) : null,
+    emailKey && window.BroNativeBackup?.loadUserState
+      ? parseStoredStateJson(window.BroNativeBackup.loadUserState(emailKey), fallback)
+      : null,
+    window.BroNativeBackup?.loadUserState
+      ? parseStoredStateJson(window.BroNativeBackup.loadUserState(key), fallback)
+      : null,
+  ].filter(Boolean);
+
+  if (candidates.length === 0) return fallback;
+  candidates.sort((a, b) => {
+    const tA = new Date(a.updatedAt || 0).getTime();
+    const tB = new Date(b.updatedAt || 0).getTime();
+    if (tA !== tB) return tB - tA;
+    return countStateItems(b) - countStateItems(a);
+  });
+  return candidates[0];
+}
+
+export function mergeUserState(user, serverAppState) {
+  const fallback = createFreshStudentState(user?.name || 'Student');
+  const localState = loadStateForUser(user);
+  const serverState = parseStoredStateJson(serverAppState, fallback);
+
+  let chosen = localState;
+  if (serverState) {
+    const localTime = new Date(localState?.updatedAt || 0).getTime();
+    const serverTime = new Date(serverState?.updatedAt || 0).getTime();
+    const localItems = countStateItems(localState);
+    const serverItems = countStateItems(serverState);
+    if (serverTime > localTime || (localItems === 0 && serverItems > 0)) {
+      chosen = serverState;
+    }
+  }
+
+  const normalized = {
+    ...chosen,
+    profile: normalizeStreakOnLoad({
+      ...chosen.profile,
+      name: user?.name || chosen.profile?.name || 'Student',
+    }),
+  };
+  saveStateForUser(user, normalized);
+  return normalized;
 }
 
 export function saveStateForUser(user, state) {
   try {
-    localStorage.setItem(getStateKeyForUser(user), JSON.stringify(state));
+    const payload = JSON.stringify({
+      ...state,
+      updatedAt: state?.updatedAt || new Date().toISOString(),
+    });
+    const key = getStateKeyForUser(user);
+    const emailKey = getEmailStateKeyForUser(user);
+    localStorage.setItem(key, payload);
+    if (emailKey) localStorage.setItem(emailKey, payload);
+    if (window.BroNativeBackup?.saveUserState) {
+      window.BroNativeBackup.saveUserState(key, payload);
+      if (emailKey) window.BroNativeBackup.saveUserState(emailKey, payload);
+    }
   } catch {
     // Ignore storage quota errors cleanly
   }
