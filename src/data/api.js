@@ -1,9 +1,43 @@
 const TOKEN_KEY = 'brocheck_auth_token';
 const DEVICE_KEY = 'brocheck_device_id';
 const LOCAL_DB_KEY = 'brocheck_standalone_db_v2';
+const CLOUD_URL_KEY = 'brocheck_cloud_url';
 const ADMIN_EMAIL = 'gojiyaarjun47@yahoo.com';
 const ADMIN_SHA256 = '164b2561b9dcf317a3707d004fc53a32a9ea691ab42d12843f092efad131cc07';
 const DEMO_SHA256 = 'a61e8c66f244890773b2f6c74a4483d2c79d69bb4ef39e9df16e4fd1d6c5d72a';
+
+export function getCloudUrl() {
+  let saved = '';
+  try {
+    saved = localStorage.getItem(CLOUD_URL_KEY) || '';
+    if (!saved && window.BroNativeBackup?.loadCloudUrl) {
+      saved = window.BroNativeBackup.loadCloudUrl() || '';
+      if (saved) localStorage.setItem(CLOUD_URL_KEY, saved);
+    }
+  } catch {
+    // ignore
+  }
+  const envUrl = import.meta.env?.VITE_API_BASE || '';
+  return String(saved || envUrl).trim().replace(/\/+$/, '');
+}
+
+export function setCloudUrl(url) {
+  const clean = String(url || '').trim().replace(/\/+$/, '');
+  if (clean && !/^https?:\/\//i.test(clean)) {
+    throw new Error('Valid https:// server URL daalein (e.g. https://brocheck.onrender.com)');
+  }
+  if (clean) {
+    localStorage.setItem(CLOUD_URL_KEY, clean);
+  } else {
+    localStorage.removeItem(CLOUD_URL_KEY);
+  }
+  try {
+    window.BroNativeBackup?.saveCloudUrl?.(clean);
+  } catch {
+    // ignore
+  }
+  return clean;
+}
 
 export function getStoredToken() {
   return localStorage.getItem(TOKEN_KEY) || '';
@@ -30,6 +64,7 @@ export function getDeviceId() {
 }
 
 function isStandaloneMode() {
+  if (getCloudUrl()) return false;
   return window.location.hostname === 'brocheck.local' || window.location.protocol === 'file:';
 }
 
@@ -183,6 +218,124 @@ function loadLocalDb() {
   return initial;
 }
 
+let autoBackupTimer = null;
+
+export function exportBackupPayload() {
+  const db = loadLocalDb();
+  const userStates = {};
+  for (let i = 0; i < localStorage.length; i += 1) {
+    const k = localStorage.key(i);
+    if (k && k.startsWith('brocheck_user_state_')) {
+      try {
+        userStates[k] = JSON.parse(localStorage.getItem(k) || 'null');
+      } catch {
+        // ignore
+      }
+    }
+  }
+  return {
+    app: 'BroCheck',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    db,
+    userStates,
+  };
+}
+
+export function importBackupPayload(rawOrObj) {
+  const data = typeof rawOrObj === 'string' ? JSON.parse(rawOrObj) : rawOrObj;
+  if (!data || data.app !== 'BroCheck' || !data.db || !Array.isArray(data.db.users)) {
+    throw new Error('Valid BroCheck backup (.json) file select karein.');
+  }
+  const current = loadLocalDb();
+  const mergedUsers = [...(current.users || [])];
+  data.db.users.forEach((incoming) => {
+    const idx = mergedUsers.findIndex(
+      (u) => u.email?.toLowerCase() === incoming.email?.toLowerCase()
+    );
+    if (idx >= 0) {
+      mergedUsers[idx] = { ...mergedUsers[idx], ...incoming };
+    } else {
+      mergedUsers.push(incoming);
+    }
+  });
+
+  const mergeById = (a = [], b = []) => {
+    const map = new Map();
+    [...a, ...b].forEach((item) => {
+      if (item?.id) map.set(item.id, item);
+    });
+    return Array.from(map.values());
+  };
+
+  const mergedDb = {
+    ...current,
+    ...data.db,
+    users: mergedUsers,
+    payments: mergeById(current.payments, data.db.payments),
+    nominations: mergeById(current.nominations, data.db.nominations),
+    superVotes: mergeById(current.superVotes, data.db.superVotes),
+    confessions: mergeById(current.confessions, data.db.confessions),
+    rooms: mergeById(current.rooms, data.db.rooms),
+    elections: mergeById(current.elections, data.db.elections),
+    affiliateDeals: mergeById(current.affiliateDeals, data.db.affiliateDeals),
+  };
+
+  const serializedDb = JSON.stringify(mergedDb);
+  localStorage.setItem(LOCAL_DB_KEY, serializedDb);
+  try {
+    window.BroNativeBackup?.saveDb?.(serializedDb);
+  } catch {
+    // ignore
+  }
+
+  if (data.userStates && typeof data.userStates === 'object') {
+    Object.entries(data.userStates).forEach(([k, val]) => {
+      if (k.startsWith('brocheck_user_state_') && val) {
+        const s = JSON.stringify(val);
+        localStorage.setItem(k, s);
+        try {
+          window.BroNativeBackup?.saveUserState?.(k, s);
+        } catch {
+          // ignore
+        }
+      }
+    });
+  }
+  return { usersRestored: mergedUsers.length };
+}
+
+export function saveBackupToDevice(showDownloadToast = false) {
+  const payload = JSON.stringify(exportBackupPayload(), null, 2);
+  if (window.BroNativeBackup?.saveDownloadsBackup) {
+    window.BroNativeBackup.saveDownloadsBackup(payload);
+    return true;
+  }
+  if (showDownloadToast) {
+    const blob = new Blob([payload], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'BroCheck-Backup.json';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return true;
+  }
+  return false;
+}
+
+function scheduleDownloadsBackup() {
+  if (!window.BroNativeBackup?.saveDownloadsBackup) return;
+  clearTimeout(autoBackupTimer);
+  autoBackupTimer = setTimeout(() => {
+    try {
+      saveBackupToDevice(false);
+    } catch {
+      // ignore
+    }
+  }, 1200);
+}
+
 function saveLocalDb(db) {
   const serialized = JSON.stringify(db);
   localStorage.setItem(LOCAL_DB_KEY, serialized);
@@ -190,6 +343,7 @@ function saveLocalDb(db) {
     if (window.BroNativeBackup?.saveDb) {
       window.BroNativeBackup.saveDb(serialized);
     }
+    scheduleDownloadsBackup();
   } catch {
     // ignore native backup errors
   }
@@ -1112,6 +1266,8 @@ async function request(path, options = {}) {
   if (isStandaloneMode()) {
     return localRequest(path, options);
   }
+  const baseUrl = getCloudUrl();
+  const fullUrl = baseUrl ? `${baseUrl}${path}` : path;
   const token = getStoredToken();
   const headers = {
     'Content-Type': 'application/json',
@@ -1121,7 +1277,7 @@ async function request(path, options = {}) {
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(fullUrl, { ...options, headers });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);

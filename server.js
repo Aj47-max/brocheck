@@ -38,6 +38,9 @@ function sendJson(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Device-Id',
+    'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
   });
   res.end(JSON.stringify(data));
 }
@@ -1707,8 +1710,19 @@ function serveStatic(res, pathname) {
   fs.createReadStream(filePath).pipe(res);
 }
 
+const HOST = process.env.HOST || (process.env.PORT ? '0.0.0.0' : '127.0.0.1');
+
 const server = http.createServer(async (req, res) => {
   try {
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204, {
+        'Access-Control-Allow-Origin': '*',
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Device-Id',
+        'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      });
+      res.end();
+      return;
+    }
     const url = new URL(req.url || '/', `http://${req.headers.host || '127.0.0.1'}`);
     if (url.pathname.startsWith('/api/')) {
       await handleApi(req, res, url.pathname);
@@ -1720,6 +1734,6 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`BroCheck server listening on http://127.0.0.1:${PORT}/`);
+server.listen(PORT, HOST, () => {
+  console.log(`BroCheck server listening on http://${HOST}:${PORT}/`);
 });

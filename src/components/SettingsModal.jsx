@@ -9,8 +9,11 @@ import {
   Crown,
   Flame,
   KeyRound,
+  Download,
+  Upload,
+  Cloud,
 } from 'lucide-react';
-import { api } from '../data/api';
+import { api, getCloudUrl, setCloudUrl, saveBackupToDevice, importBackupPayload } from '../data/api';
 
 export function SettingsModal({
   authUser,
@@ -42,9 +45,10 @@ export function SettingsModal({
     roastAlerts: authUser?.notifications?.roastAlerts ?? true,
   });
 
-  // Change password fields
+  // Change password & Backup/Cloud fields
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [cloudUrlInput, setCloudUrlInput] = useState(() => getCloudUrl());
   const [saving, setSaving] = useState(false);
 
   async function handleSaveProfile(e) {
@@ -332,6 +336,65 @@ export function SettingsModal({
                 <KeyRound size={15} /> {saving ? 'Updating...' : 'Update New Password 🔐'}
               </button>
             </form>
+
+            <div style={{ marginTop: 8, paddingTop: 10, borderTop: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <span className="eyebrow">UNINSTALL-SAFE BACKUP &amp; CLOUD SYNC</span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="secondary-cta"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    saveBackupToDevice(true);
+                    showToast('💾 BroCheck-Backup.json Downloads mein save ho gaya!');
+                  }}
+                >
+                  <Download size={14} /> Save Backup
+                </button>
+                <label className="secondary-cta" style={{ flex: 1, cursor: 'pointer', textAlign: 'center' }}>
+                  <Upload size={14} /> Restore File
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    style={{ display: 'none' }}
+                    onChange={async (e) => {
+                      const f = e.target.files?.[0];
+                      if (!f) return;
+                      try {
+                        const txt = await f.text();
+                        const res = importBackupPayload(txt);
+                        showToast(`✅ ${res.usersRestored} accounts restored! Reloading...`);
+                        setTimeout(() => window.location.reload(), 600);
+                      } catch (err) {
+                        showToast(err.message);
+                      }
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="join-code-form">
+                <input
+                  type="url"
+                  value={cloudUrlInput}
+                  onChange={(e) => setCloudUrlInput(e.target.value)}
+                  placeholder="https://brocheck.onrender.com"
+                />
+                <button
+                  type="button"
+                  className="primary-cta compact"
+                  onClick={() => {
+                    try {
+                      const saved = setCloudUrl(cloudUrlInput);
+                      showToast(saved ? `☁️ Cloud Sync set: ${saved}` : 'Cloud Sync cleared (Offline mode)');
+                    } catch (err) {
+                      showToast(err.message);
+                    }
+                  }}
+                >
+                  <Cloud size={14} /> Save
+                </button>
+              </div>
+            </div>
 
             <button type="button" className="secondary-cta" style={{ marginTop: 6 }} onClick={onLoadDemo}>
               <Sparkles size={14} /> Load Sample Demo Data

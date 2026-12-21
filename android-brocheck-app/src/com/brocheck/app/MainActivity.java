@@ -15,6 +15,7 @@ import android.util.Base64;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -29,9 +30,11 @@ import java.io.InputStream;
 import java.io.OutputStream;
 
 public class MainActivity extends Activity {
+    private static final int FILE_CHOOSER_REQUEST = 4001;
     private static final String APP_ORIGIN = "https://brocheck.local";
     private WebView webView;
     private ProgressBar progressBar;
+    private ValueCallback<Uri[]> filePathCallback;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -90,6 +93,26 @@ public class MainActivity extends Activity {
                 progressBar.setProgress(newProgress);
                 if (newProgress >= 100) {
                     progressBar.setVisibility(View.GONE);
+                }
+            }
+
+            @Override
+            public boolean onShowFileChooser(
+                    WebView webView,
+                    ValueCallback<Uri[]> callback,
+                    FileChooserParams fileChooserParams) {
+                if (filePathCallback != null) {
+                    filePathCallback.onReceiveValue(null);
+                }
+                filePathCallback = callback;
+                try {
+                    Intent intent = fileChooserParams.createIntent();
+                    startActivityForResult(intent, FILE_CHOOSER_REQUEST);
+                    return true;
+                } catch (Exception e) {
+                    filePathCallback = null;
+                    Toast.makeText(MainActivity.this, "File picker nahi khul paya", Toast.LENGTH_SHORT).show();
+                    return false;
                 }
             }
         });
@@ -179,6 +202,82 @@ public class MainActivity extends Activity {
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
             return prefs.getString("state_" + key, "");
         }
+
+        @JavascriptInterface
+        public void saveCloudUrl(String url) {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            prefs.edit().putString("cloud_url", url != null ? url : "").apply();
+        }
+
+        @JavascriptInterface
+        public String loadCloudUrl() {
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+            return prefs.getString("cloud_url", "");
+        }
+
+        @JavascriptInterface
+        public void saveDownloadsBackup(String json) {
+            if (json == null || json.isEmpty()) return;
+            try {
+                byte[] bytes = json.getBytes("UTF-8");
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+                    ContentResolver resolver = getContentResolver();
+                    String existingUriStr = prefs.getString("downloads_backup_uri", "");
+                    Uri targetUri = existingUriStr.isEmpty() ? null : Uri.parse(existingUriStr);
+                    boolean wrote = false;
+                    if (targetUri != null) {
+                        try (OutputStream out = resolver.openOutputStream(targetUri, "wt")) {
+                            if (out != null) {
+                                out.write(bytes);
+                                wrote = true;
+                            }
+                        } catch (Exception ignored) {
+                            wrote = false;
+                        }
+                    }
+                    if (!wrote) {
+                        ContentValues values = new ContentValues();
+                        values.put(MediaStore.Downloads.DISPLAY_NAME, "BroCheck-Backup.json");
+                        values.put(MediaStore.Downloads.MIME_TYPE, "application/json");
+                        values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS);
+                        Uri created = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                        if (created != null) {
+                            try (OutputStream out = resolver.openOutputStream(created, "wt")) {
+                                if (out != null) out.write(bytes);
+                            }
+                            prefs.edit().putString("downloads_backup_uri", created.toString()).apply();
+                        }
+                    }
+                } else {
+                    File dir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS);
+                    if (!dir.exists()) dir.mkdirs();
+                    try (FileOutputStream fos = new FileOutputStream(new File(dir, "BroCheck-Backup.json"))) {
+                        fos.write(bytes);
+                    }
+                }
+            } catch (Exception ignored) {
+                // Ignore silent backup failure
+            }
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode == FILE_CHOOSER_REQUEST) {
+            if (filePathCallback == null) return;
+            Uri[] results = null;
+            if (resultCode == RESULT_OK && data != null) {
+                String dataString = data.getDataString();
+                if (dataString != null) {
+                    results = new Uri[] { Uri.parse(dataString) };
+                }
+            }
+            filePathCallback.onReceiveValue(results);
+            filePathCallback = null;
+            return;
+        }
+        super.onActivityResult(requestCode, resultCode, data);
     }
 
     private void openExternal(Uri uri) {

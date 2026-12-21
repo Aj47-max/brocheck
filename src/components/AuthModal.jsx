@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
-import { ShieldCheck, User, Eye, EyeOff, LogIn, UserPlus, KeyRound, ArrowLeft } from 'lucide-react';
+import { ShieldCheck, User, Eye, EyeOff, LogIn, UserPlus, KeyRound, ArrowLeft, Upload, Cloud } from 'lucide-react';
 import { BroCheckLogo } from './BroCheckLogo';
-import { api } from '../data/api';
+import { api, getCloudUrl, setCloudUrl, importBackupPayload } from '../data/api';
 
 export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab = 'customer' }) {
   const urlRef = new URLSearchParams(window.location.search).get('ref') || '';
@@ -19,6 +19,8 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showCloudBox, setShowCloudBox] = useState(false);
+  const [cloudInput, setCloudInput] = useState(() => getCloudUrl());
 
   function switchRole(next) {
     setRoleTab(next);
@@ -313,6 +315,70 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
               </span>
             </button>
           </form>
+
+          {/* Uninstall-Safe Restore & Cloud Server Sync */}
+          <div style={{ marginTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              <label className="secondary-cta" style={{ flex: 1, margin: 0, cursor: 'pointer', textAlign: 'center' }}>
+                <Upload size={14} /> Restore Backup
+                <input
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: 'none' }}
+                  onChange={async (e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    setError('');
+                    try {
+                      const txt = await f.text();
+                      const res = importBackupPayload(txt);
+                      setInfo(`✅ Backup restored (${res.usersRestored} accounts)! Ab apni email se Login karein.`);
+                    } catch (err) {
+                      setError(err.message);
+                    }
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="secondary-cta"
+                style={{ flex: 1, margin: 0 }}
+                onClick={() => setShowCloudBox((v) => !v)}
+              >
+                <Cloud size={14} /> {getCloudUrl() ? 'Cloud Sync ON ✅' : 'Cloud Server'}
+              </button>
+            </div>
+
+            {showCloudBox && (
+              <div className="stack-form" style={{ padding: 10, borderRadius: 12, background: 'rgba(255,255,255,0.03)', border: '1px solid var(--border)' }}>
+                <label>
+                  <span>Cloud Server URL (Uninstall-proof auto sync)</span>
+                  <input
+                    type="url"
+                    value={cloudInput}
+                    onChange={(e) => setCloudInput(e.target.value)}
+                    placeholder="https://brocheck.onrender.com (blank = offline)"
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="primary-cta compact"
+                  onClick={() => {
+                    setError('');
+                    try {
+                      const saved = setCloudUrl(cloudInput);
+                      setInfo(saved ? `Cloud Sync connected: ${saved} ☁️` : 'Switched to Offline Mode');
+                      setShowCloudBox(false);
+                    } catch (err) {
+                      setError(err.message);
+                    }
+                  }}
+                >
+                  Save Server URL
+                </button>
+              </div>
+            )}
+          </div>
         </>
       )}
     </div>
