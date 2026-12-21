@@ -259,7 +259,17 @@ function createInitialDb() {
         apiKey: '',
         apiSecret: '',
       },
+      sponsorBanner: {
+        enabled: false,
+        tag: 'CAMPUS SPONSOR',
+        title: '',
+        subtitle: '',
+        ctaText: 'Check Offer',
+        url: '',
+        clicks: 0,
+      },
     },
+    affiliateDeals: [],
     users: [
       {
         id: 'usr-admin-1',
@@ -324,6 +334,22 @@ export function readDb() {
       apiKey: '',
       apiSecret: '',
     };
+    dirty = true;
+  }
+  if (!db.settings.sponsorBanner) {
+    db.settings.sponsorBanner = {
+      enabled: false,
+      tag: 'CAMPUS SPONSOR',
+      title: '',
+      subtitle: '',
+      ctaText: 'Check Offer',
+      url: '',
+      clicks: 0,
+    };
+    dirty = true;
+  }
+  if (!Array.isArray(db.affiliateDeals)) {
+    db.affiliateDeals = [];
     dirty = true;
   }
   if (!Array.isArray(db.autoVerifyLogs)) {

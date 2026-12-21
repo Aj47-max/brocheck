@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
-import { Download, Crown, Gift, PlayCircle, Copy, Sparkles, Vote, Users, Share2 } from 'lucide-react';
-import { CATEGORIES, STUDENT_DEALS, getWrappedPersona } from '../data/roastEngine';
+import { Download, Crown, Gift, PlayCircle, Copy, Sparkles, Vote, Users, Share2, ExternalLink } from 'lucide-react';
+import { CATEGORIES, getWrappedPersona } from '../data/roastEngine';
+import { api } from '../data/api';
 import { formatINR } from '../data/storage';
 import { BroCheckLogo } from './BroCheckLogo';
 
@@ -8,6 +9,7 @@ export function WrappedTab({
   authUser,
   profile,
   settings,
+  affiliateDeals = [],
   expenses,
   onOpenCheckout,
   onUnlockAdPreview,
@@ -109,6 +111,18 @@ export function WrappedTab({
       navigator.clipboard.writeText(code).catch(() => {});
     }
     showToast(`${brand} code "${code}" copied!`);
+  }
+
+  function handleGrabDeal(deal) {
+    api.trackDealClick(deal.id).catch(() => {});
+    window.open(deal.url, '_blank', 'noreferrer');
+  }
+
+  function handleOpenSponsor() {
+    const sp = settings?.sponsorBanner;
+    if (!sp?.url) return;
+    api.trackSponsorClick().catch(() => {});
+    window.open(sp.url, '_blank', 'noreferrer');
   }
 
   return (
@@ -257,35 +271,66 @@ export function WrappedTab({
         </div>
       </section>
 
+      {/* Campus Sponsor Banner (if enabled in Admin) */}
+      {settings?.sponsorBanner?.enabled && settings?.sponsorBanner?.title && settings?.sponsorBanner?.url && (
+        <section className="sponsor-banner-card">
+          <div className="sponsor-meta">
+            <span className="sponsor-tag">{settings.sponsorBanner.tag || 'CAMPUS SPONSOR'}</span>
+            <strong>{settings.sponsorBanner.title}</strong>
+            {settings.sponsorBanner.subtitle && <p>{settings.sponsorBanner.subtitle}</p>}
+          </div>
+          <button type="button" className="primary-cta compact" onClick={handleOpenSponsor}>
+            {settings.sponsorBanner.ctaText || 'Check Offer'} <ExternalLink size={13} />
+          </button>
+        </section>
+      )}
+
       {/* Student Affiliate Deals */}
       <section className="section-block">
         <div className="section-head">
           <h3>
             <Gift size={16} className="lime-icon" /> Student Deals &amp; Cashback
           </h3>
-          <span className="muted-tag">Affiliate Revenue</span>
+          <span className="muted-tag">Affiliate Deals</span>
         </div>
 
-        <div className="deals-list">
-          {STUDENT_DEALS.map((d) => (
-            <div key={d.id} className="deal-card">
-              <div>
-                <div className="deal-top">
-                  <strong>{d.brand}</strong>
-                  <span className="deal-badge">{d.badge}</span>
+        {affiliateDeals.length === 0 ? (
+          <div className="empty-card">
+            Abhi koi verified affiliate deal live nahi hai. Admin panel se EarnKaro, Cuelinks ya Amazon partner links add hone par yahan dikhenge!
+          </div>
+        ) : (
+          <div className="deals-list">
+            {affiliateDeals.map((d) => (
+              <div key={d.id} className="deal-card">
+                <div style={{ flex: 1 }}>
+                  <div className="deal-top">
+                    <strong>{d.brand}</strong>
+                    <span className="deal-badge">{d.badge}</span>
+                  </div>
+                  <p className="deal-offer">{d.offer}</p>
                 </div>
-                <p className="deal-offer">{d.offer}</p>
+                <div className="deal-actions-row">
+                  {d.code && (
+                    <button
+                      type="button"
+                      className="code-btn"
+                      onClick={() => handleCopyCode(d.brand, d.code)}
+                    >
+                      <Copy size={13} /> {d.code}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="grab-deal-btn"
+                    onClick={() => handleGrabDeal(d)}
+                  >
+                    Grab Deal <ExternalLink size={12} />
+                  </button>
+                </div>
               </div>
-              <button
-                type="button"
-                className="code-btn"
-                onClick={() => handleCopyCode(d.brand, d.code)}
-              >
-                <Copy size={13} /> {d.code}
-              </button>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </section>
     </div>
   );

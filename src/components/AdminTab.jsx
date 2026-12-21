@@ -9,11 +9,16 @@ import {
   Crown,
   Save,
   RefreshCw,
+  Megaphone,
+  Tag,
+  Trash2,
+  Plus,
+  ExternalLink,
 } from 'lucide-react';
 import { api } from '../data/api';
 import { formatINR } from '../data/storage';
 
-export function AdminTab({ onSettingsUpdated, showToast }) {
+export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [merchantUpiId, setMerchantUpiId] = useState('');
@@ -32,6 +37,17 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
   const [rupeoBaseUrl, setRupeoBaseUrl] = useState('https://rupeo.onrender.com');
   const [rupeoApiKey, setRupeoApiKey] = useState('');
   const [rupeoApiSecret, setRupeoApiSecret] = useState('');
+  const [sponsorEnabled, setSponsorEnabled] = useState(false);
+  const [sponsorTag, setSponsorTag] = useState('CAMPUS SPONSOR');
+  const [sponsorTitle, setSponsorTitle] = useState('');
+  const [sponsorSubtitle, setSponsorSubtitle] = useState('');
+  const [sponsorCta, setSponsorCta] = useState('Check Offer');
+  const [sponsorUrl, setSponsorUrl] = useState('');
+  const [dealBrand, setDealBrand] = useState('');
+  const [dealOffer, setDealOffer] = useState('');
+  const [dealCode, setDealCode] = useState('');
+  const [dealBadge, setDealBadge] = useState('Affiliate');
+  const [dealUrl, setDealUrl] = useState('');
   const [testNotifyText, setTestNotifyText] = useState('Received ₹499 from Student via UPI');
   const [saving, setSaving] = useState(false);
 
@@ -56,6 +72,13 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
       setRupeoBaseUrl(data.settings.rupeo?.baseUrl || 'https://rupeo.onrender.com');
       setRupeoApiKey(data.settings.rupeo?.apiKey || '');
       setRupeoApiSecret(data.settings.rupeo?.apiSecret || '');
+      setSponsorEnabled(Boolean(data.settings.sponsorBanner?.enabled));
+      setSponsorTag(data.settings.sponsorBanner?.tag || 'CAMPUS SPONSOR');
+      setSponsorTitle(data.settings.sponsorBanner?.title || '');
+      setSponsorSubtitle(data.settings.sponsorBanner?.subtitle || '');
+      setSponsorCta(data.settings.sponsorBanner?.ctaText || 'Check Offer');
+      setSponsorUrl(data.settings.sponsorBanner?.url || '');
+      if (Array.isArray(data.affiliateDeals)) onDealsUpdated?.(data.affiliateDeals);
     } catch (err) {
       showToast(err.message);
     } finally {
@@ -92,14 +115,55 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
           apiKey: rupeoApiKey,
           apiSecret: rupeoApiSecret,
         },
+        sponsorBanner: {
+          enabled: sponsorEnabled,
+          tag: sponsorTag,
+          title: sponsorTitle,
+          subtitle: sponsorSubtitle,
+          ctaText: sponsorCta,
+          url: sponsorUrl,
+        },
       });
       onSettingsUpdated(res.settings);
-      showToast('Merchant UPI, Prices, Email & Rupeo Link saved ✅');
+      showToast('Settings, Sponsor Banner & Rupeo Link saved ✅');
       loadData();
     } catch (err) {
       showToast(err.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleAddDeal(e) {
+    e.preventDefault();
+    try {
+      const res = await api.addAdminDeal({
+        brand: dealBrand,
+        offer: dealOffer,
+        code: dealCode,
+        badge: dealBadge,
+        url: dealUrl,
+      });
+      onDealsUpdated?.(res.deals || []);
+      setDealBrand('');
+      setDealOffer('');
+      setDealCode('');
+      setDealUrl('');
+      showToast('Affiliate deal added live ✅');
+      loadData();
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleDeleteDeal(id) {
+    try {
+      const res = await api.deleteAdminDeal(id);
+      onDealsUpdated?.(res.deals || []);
+      showToast('Deal removed');
+      loadData();
+    } catch (err) {
+      showToast(err.message);
     }
   }
 
@@ -235,7 +299,7 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
           </div>
           <div className="kpi-box">
             <span className="kpi-label">
-              <Users size={13} /> Customers
+              <Users size={13} /> Customers ({stats.affiliateClicks || 0} Ad Clicks)
             </span>
             <strong>{stats.totalCustomers || 0}</strong>
           </div>
@@ -444,6 +508,212 @@ export function AdminTab({ onSettingsUpdated, showToast }) {
             </button>
           </div>
         </div>
+      </section>
+
+      {/* Direct Campus Sponsor Banner Ad (Zero-Commission Ad Slot) */}
+      <section className="admin-panel-card">
+        <div className="section-head">
+          <h3>
+            <Megaphone size={16} className="lime-icon" /> Campus Sponsor Ad Banner
+          </h3>
+          <span className={`pay-status ${sponsorEnabled ? 'approved' : 'pending'}`}>
+            {overview?.settings?.sponsorBanner?.clicks || 0} Clicks
+          </span>
+        </div>
+        <p className="muted-sub">
+          Bina Google approval ke direct local Coaching, Cafe, Hostel ya Brand se ₹500–₹3,000/week lekar Home &amp; Deals tab mein Sponsored Banner dikhayein!
+        </p>
+
+        <div className="stack-form" style={{ marginTop: 10 }}>
+          <label className="check-row" style={{ margin: '2px 0' }}>
+            <input
+              type="checkbox"
+              checked={sponsorEnabled}
+              onChange={(e) => setSponsorEnabled(e.target.checked)}
+            />
+            <span>Show Sponsored Banner to Students</span>
+          </label>
+          <div className="two-col-inputs">
+            <label>
+              <span>Tag Label</span>
+              <input
+                type="text"
+                value={sponsorTag}
+                onChange={(e) => setSponsorTag(e.target.value)}
+                placeholder="CAMPUS SPONSOR"
+              />
+            </label>
+            <label>
+              <span>Button Text</span>
+              <input
+                type="text"
+                value={sponsorCta}
+                onChange={(e) => setSponsorCta(e.target.value)}
+                placeholder="Check Offer"
+              />
+            </label>
+          </div>
+          <label>
+            <span>Sponsor Headline</span>
+            <input
+              type="text"
+              value={sponsorTitle}
+              onChange={(e) => setSponsorTitle(e.target.value)}
+              placeholder="e.g. Chai & Coding Cafe — Flat 20% Student Off!"
+            />
+          </label>
+          <label>
+            <span>Description</span>
+            <input
+              type="text"
+              value={sponsorSubtitle}
+              onChange={(e) => setSponsorSubtitle(e.target.value)}
+              placeholder="e.g. College ID dikhao aur free cold coffee pao"
+            />
+          </label>
+          <label>
+            <span>Target Link (Website / WhatsApp / Instagram)</span>
+            <input
+              type="url"
+              value={sponsorUrl}
+              onChange={(e) => setSponsorUrl(e.target.value)}
+              placeholder="https://wa.me/91..."
+            />
+          </label>
+          <button type="button" className="primary-cta" onClick={handleSaveUpi} disabled={saving}>
+            <Save size={15} /> {saving ? 'Saving...' : 'Save Sponsor Banner'}
+          </button>
+        </div>
+      </section>
+
+      {/* Affiliate Deals Manager (EarnKaro / Cuelinks / Amazon) */}
+      <section className="admin-panel-card">
+        <div className="section-head">
+          <h3>
+            <Tag size={16} className="lime-icon" /> Affiliate Deals Manager ({(overview?.affiliateDeals || []).length})
+          </h3>
+        </div>
+        <p className="muted-sub">
+          EarnKaro, Cuelinks ya Amazon Associates ka apna tracked <code>https://</code> link daalein — har student click par commission track hoga!
+        </p>
+
+        <div className="emoji-picker" style={{ margin: '8px 0' }}>
+          <button
+            type="button"
+            className="emoji-opt"
+            onClick={() => {
+              setDealBrand('Amazon Student Deals');
+              setDealOffer('Up to 60% OFF on Hostel Gadgets, Sneakers & Books');
+              setDealBadge('Amazon');
+              setDealCode('');
+            }}
+          >
+            🛒 Amazon Preset
+          </button>
+          <button
+            type="button"
+            className="emoji-opt"
+            onClick={() => {
+              setDealBrand('Zomato / Swiggy Offer');
+              setDealOffer('Flat ₹75 OFF via Partner Link on Orders above ₹199');
+              setDealBadge('Food CPA');
+              setDealCode('EAT75');
+            }}
+          >
+            🍕 Food Preset
+          </button>
+          <button
+            type="button"
+            className="emoji-opt"
+            onClick={() => {
+              setDealBrand('Zero-Balance Student Bank');
+              setDealOffer('Open Free Digital Account + Earn ₹100 Bonus');
+              setDealBadge('₹300 CPA');
+              setDealCode('');
+            }}
+          >
+            💳 Bank CPA Preset
+          </button>
+        </div>
+
+        <form onSubmit={handleAddDeal} className="stack-form">
+          <div className="two-col-inputs">
+            <input
+              type="text"
+              value={dealBrand}
+              onChange={(e) => setDealBrand(e.target.value)}
+              placeholder="Brand (e.g. Amazon / Boat)"
+              required
+            />
+            <input
+              type="text"
+              value={dealBadge}
+              onChange={(e) => setDealBadge(e.target.value)}
+              placeholder="Badge (e.g. 10% Cashback)"
+            />
+          </div>
+          <input
+            type="text"
+            value={dealOffer}
+            onChange={(e) => setDealOffer(e.target.value)}
+            placeholder="Offer details"
+            required
+          />
+          <div className="two-col-inputs">
+            <input
+              type="url"
+              value={dealUrl}
+              onChange={(e) => setDealUrl(e.target.value)}
+              placeholder="Real Affiliate URL (https://...)"
+              required
+            />
+            <input
+              type="text"
+              value={dealCode}
+              onChange={(e) => setDealCode(e.target.value.toUpperCase())}
+              placeholder="Coupon Code (optional)"
+            />
+          </div>
+          <button type="submit" className="primary-cta compact">
+            <Plus size={14} /> Publish Affiliate Deal
+          </button>
+        </form>
+
+        {(overview?.affiliateDeals || []).length > 0 && (
+          <div className="admin-list" style={{ marginTop: 12 }}>
+            {overview.affiliateDeals.map((d) => (
+              <div key={d.id} className="admin-item-card">
+                <div className="admin-item-top">
+                  <div>
+                    <strong>
+                      {d.brand} <span className="deal-badge">{d.badge}</span>
+                    </strong>
+                    <div className="muted-sub">{d.offer}</div>
+                  </div>
+                  <div className="split-amt-box">
+                    <strong>{d.clicks || 0} Clicks</strong>
+                    <button
+                      type="button"
+                      className="icon-del-btn"
+                      onClick={() => handleDeleteDeal(d.id)}
+                      aria-label="Delete deal"
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                </div>
+                <div className="utr-line" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {d.url}
+                  </span>
+                  <a href={d.url} target="_blank" rel="noreferrer" className="mini-action copy">
+                    <ExternalLink size={12} /> Open
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       {/* Rupeo Auto-Verify Webhook Setup */}

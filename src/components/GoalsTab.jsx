@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Target, Plus, Sparkles, Check, Trash2 } from 'lucide-react';
+import { Target, Plus, Sparkles, Check, Trash2, Gift, ExternalLink } from 'lucide-react';
+import { api } from '../data/api';
 import { formatINR } from '../data/storage';
 
 const DAY_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
@@ -11,7 +12,15 @@ const STARTER_GOALS = [
   { title: 'Gadget / Headphones', emoji: '🎧', target: 2500 },
 ];
 
-export function GoalsTab({ profile, goals, onSaveToGoal, onAddGoal, onDeleteGoal, onToggleNoSpendDay }) {
+export function GoalsTab({
+  profile,
+  goals,
+  affiliateDeals = [],
+  onSaveToGoal,
+  onAddGoal,
+  onDeleteGoal,
+  onToggleNoSpendDay,
+}) {
   const [showGoalModal, setShowGoalModal] = useState(false);
   const [title, setTitle] = useState('');
   const [target, setTarget] = useState('');
@@ -145,6 +154,39 @@ export function GoalsTab({ profile, goals, onSaveToGoal, onAddGoal, onDeleteGoal
           </div>
         )}
       </section>
+
+      {affiliateDeals.length > 0 && (
+        <section className="section-block">
+          <div className="section-head">
+            <h3>
+              <Gift size={15} className="lime-icon" /> Best Deals for Your Goals
+            </h3>
+          </div>
+          <div className="deals-list">
+            {affiliateDeals.slice(0, 2).map((d) => (
+              <div key={d.id} className="deal-card">
+                <div style={{ flex: 1 }}>
+                  <div className="deal-top">
+                    <strong>{d.brand}</strong>
+                    <span className="deal-badge">{d.badge}</span>
+                  </div>
+                  <p className="deal-offer">{d.offer}</p>
+                </div>
+                <button
+                  type="button"
+                  className="grab-deal-btn"
+                  onClick={() => {
+                    api.trackDealClick(d.id).catch(() => {});
+                    window.open(d.url, '_blank', 'noreferrer');
+                  }}
+                >
+                  Shop Deal <ExternalLink size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {showGoalModal && (
         <div className="modal-backdrop" onClick={() => setShowGoalModal(false)}>

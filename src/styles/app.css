@@ -2052,6 +2052,68 @@ select {
   border: 1px solid rgba(139, 92, 246, 0.35);
 }
 
+.sponsor-banner-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(251, 191, 36, 0.35);
+  background: linear-gradient(145deg, rgba(251, 191, 36, 0.12), rgba(18, 22, 34, 0.92));
+}
+
+.sponsor-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.sponsor-tag {
+  display: inline-block;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(251, 191, 36, 0.2);
+  color: #fde68a;
+  margin-bottom: 4px;
+}
+
+.sponsor-meta strong {
+  display: block;
+  font-size: 0.92rem;
+  color: var(--text);
+}
+
+.sponsor-meta p {
+  margin: 2px 0 0;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.deal-actions-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: flex-end;
+  flex-shrink: 0;
+}
+
+.grab-deal-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: none;
+  border-radius: 999px;
+  padding: 7px 12px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  background: linear-gradient(135deg, var(--lime), var(--emerald));
+  color: #07090e;
+  cursor: pointer;
+}
+
 .cand-info {
   flex: 1;
   min-width: 0;

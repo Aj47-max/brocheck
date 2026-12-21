@@ -41,6 +41,7 @@ export default function App() {
   const [showCheckout, setShowCheckout] = useState(false);
   const [checkoutPlan, setCheckoutPlan] = useState('pro_plus');
   const [toast, setToast] = useState('');
+  const [affiliateDeals, setAffiliateDeals] = useState([]);
 
   const [settings, setSettings] = useState({
     merchantUpiId: 'ahirarjun47-8@oksbi',
@@ -49,6 +50,7 @@ export default function App() {
     proPriceQuarterly: 79,
     proPlusPrice: 499,
     superVotePrice: 10,
+    sponsorBanner: { enabled: false },
   });
 
   // Persist user data only when authenticated
@@ -74,6 +76,7 @@ export default function App() {
       .getConfig()
       .then((res) => {
         if (res.settings) setSettings(res.settings);
+        if (Array.isArray(res.affiliateDeals)) setAffiliateDeals(res.affiliateDeals);
       })
       .catch(() => {});
 
@@ -423,6 +426,7 @@ export default function App() {
             profile={effectiveProfile}
             expenses={state.expenses}
             latestRoast={latestRoast}
+            sponsorBanner={settings.sponsorBanner}
             onAddExpense={handleAddExpense}
             onDeleteExpense={handleDeleteExpense}
             onChangeRoastMode={handleChangeRoastMode}
@@ -456,6 +460,7 @@ export default function App() {
           <GoalsTab
             profile={effectiveProfile}
             goals={state.goals}
+            affiliateDeals={affiliateDeals}
             onSaveToGoal={handleSaveToGoal}
             onAddGoal={handleAddGoal}
             onDeleteGoal={handleDeleteGoal}
@@ -467,6 +472,7 @@ export default function App() {
             authUser={authUser}
             profile={effectiveProfile}
             settings={settings}
+            affiliateDeals={affiliateDeals}
             expenses={state.expenses}
             onOpenCheckout={openCheckoutWithPlan}
             onUnlockAdPreview={handleUnlockAdPreview}
@@ -476,6 +482,7 @@ export default function App() {
         {activeTab === 'admin' && authUser.role === 'admin' && (
           <AdminTab
             onSettingsUpdated={(next) => setSettings(next)}
+            onDealsUpdated={(next) => setAffiliateDeals(next)}
             showToast={showToast}
           />
         )}

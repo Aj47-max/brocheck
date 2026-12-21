@@ -509,7 +509,73 @@ async function handleApi(req, res, pathname) {
   if (req.method === 'GET' && pathname === '/api/config') {
     const { mail, autoVerify, rupeo, ...publicSettings } = db.settings || {};
     const rupeoEnabled = Boolean(rupeo?.enabled && rupeo?.baseUrl && rupeo?.apiKey && rupeo?.apiSecret);
-    return sendJson(res, 200, { settings: { ...publicSettings, rupeoEnabled } });
+    return sendJson(res, 200, {
+      settings: { ...publicSettings, rupeoEnabled },
+      affiliateDeals: db.affiliateDeals || [],
+    });
+  }
+
+  // Affiliate Deals: Public list & click tracking
+  if (req.method === 'GET' && pathname === '/api/deals') {
+    return sendJson(res, 200, {
+      deals: db.affiliateDeals || [],
+      sponsorBanner: db.settings?.sponsorBanner || { enabled: false },
+    });
+  }
+
+  const dealClickMatch = pathname.match(/^\/api\/deals\/([^/]+)\/click$/);
+  if (req.method === 'POST' && dealClickMatch) {
+    const deal = (db.affiliateDeals || []).find((d) => d.id === dealClickMatch[1]);
+    if (!deal) return sendJson(res, 404, { error: 'Deal not found' });
+    deal.clicks = Number(deal.clicks || 0) + 1;
+    writeDb(db);
+    return sendJson(res, 200, { clicks: deal.clicks, url: deal.url });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/sponsor/click') {
+    if (db.settings?.sponsorBanner) {
+      db.settings.sponsorBanner.clicks = Number(db.settings.sponsorBanner.clicks || 0) + 1;
+      writeDb(db);
+    }
+    return sendJson(res, 200, { clicks: Number(db.settings?.sponsorBanner?.clicks || 0) });
+  }
+
+  // Admin: Add / Delete Affiliate Deals
+  if (req.method === 'POST' && pathname === '/api/admin/deals') {
+    const user = getAuthUser(req, db);
+    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+    const body = await readBody(req);
+    const brand = String(body.brand || '').trim();
+    const offer = String(body.offer || '').trim();
+    const url = String(body.url || '').trim();
+    const code = String(body.code || '').trim().toUpperCase();
+    const badge = String(body.badge || 'Affiliate').trim();
+    if (!brand || !offer || !/^https?:\/\//i.test(url)) {
+      return sendJson(res, 400, { error: 'Brand, Offer aur valid https:// Affiliate Link daalein.' });
+    }
+    db.affiliateDeals = db.affiliateDeals || [];
+    const deal = {
+      id: `deal-${Date.now()}`,
+      brand,
+      offer,
+      code,
+      badge,
+      url,
+      clicks: 0,
+      createdAt: new Date().toISOString(),
+    };
+    db.affiliateDeals.unshift(deal);
+    writeDb(db);
+    return sendJson(res, 201, { deal, deals: db.affiliateDeals });
+  }
+
+  const adminDealDelMatch = pathname.match(/^\/api\/admin\/deals\/([^/]+)$/);
+  if (req.method === 'DELETE' && adminDealDelMatch) {
+    const user = getAuthUser(req, db);
+    if (!user || user.role !== 'admin') return sendJson(res, 403, { error: 'Admin access required' });
+    db.affiliateDeals = (db.affiliateDeals || []).filter((d) => d.id !== adminDealDelMatch[1]);
+    writeDb(db);
+    return sendJson(res, 200, { ok: true, deals: db.affiliateDeals });
   }
 
   // Rupeo Gateway: Create Live Order (Subscription, Candidate Nomination, or Super-Vote)
@@ -1318,11 +1384,15 @@ async function handleApi(req, res, pathname) {
       payments: db.payments,
       nominations: db.nominations || [],
       superVotes: db.superVotes || [],
+      affiliateDeals: db.affiliateDeals || [],
       electionsCount: (db.elections || []).length,
       stats: {
         totalCustomers: customers.length,
         proCustomers: customers.filter((c) => c.isPro).length,
         proPlusCustomers: customers.filter((c) => c.isProPlus).length,
+        affiliateClicks:
+          (db.affiliateDeals || []).reduce((s, d) => s + Number(d.clicks || 0), 0) +
+          Number(db.settings?.sponsorBanner?.clicks || 0),
         pendingPayments:
           db.payments.filter((p) => p.status === 'pending').length +
           (db.nominations || []).filter((n) => n.status === 'pending').length +
@@ -1451,6 +1521,17 @@ async function handleApi(req, res, pathname) {
                 : String(body.rupeo.apiSecret || '').trim(),
           }
         : db.settings?.rupeo || {},
+      sponsorBanner: body.sponsorBanner
+        ? {
+            enabled: Boolean(body.sponsorBanner.enabled),
+            tag: String(body.sponsorBanner.tag || 'CAMPUS SPONSOR').trim(),
+            title: String(body.sponsorBanner.title || '').trim(),
+            subtitle: String(body.sponsorBanner.subtitle || '').trim(),
+            ctaText: String(body.sponsorBanner.ctaText || 'Check Offer').trim(),
+            url: String(body.sponsorBanner.url || '').trim(),
+            clicks: Number(db.settings?.sponsorBanner?.clicks || 0),
+          }
+        : db.settings?.sponsorBanner || { enabled: false, clicks: 0 },
     };
     writeDb(db);
     const { mail, autoVerify, rupeo, ...publicSettings } = db.settings;

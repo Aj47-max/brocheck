@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
-import { Flame, Plus, Trash2, Sparkles, Lock, Filter, CheckCircle2, Disc } from 'lucide-react';
+import { Flame, Plus, Trash2, Sparkles, Lock, Filter, CheckCircle2, Disc, ExternalLink } from 'lucide-react';
 import { CATEGORIES, QUICK_PRESETS, ROAST_MODES, getBrokeStatus } from '../data/roastEngine';
+import { api } from '../data/api';
 import { formatINR, getTodayKey, getYesterdayKey } from '../data/storage';
 
 const SPIN_REWARDS = [
@@ -16,6 +17,7 @@ export function HomeTab({
   profile,
   expenses,
   latestRoast,
+  sponsorBanner,
   onAddExpense,
   onDeleteExpense,
   onChangeRoastMode,
@@ -293,6 +295,27 @@ export function HomeTab({
           </div>
         )}
       </section>
+
+      {/* Campus Sponsor Ad Banner (Shown when enabled by Admin) */}
+      {sponsorBanner?.enabled && sponsorBanner?.title && sponsorBanner?.url && (
+        <section className="sponsor-banner-card">
+          <div className="sponsor-meta">
+            <span className="sponsor-tag">{sponsorBanner.tag || 'CAMPUS SPONSOR'}</span>
+            <strong>{sponsorBanner.title}</strong>
+            {sponsorBanner.subtitle && <p>{sponsorBanner.subtitle}</p>}
+          </div>
+          <button
+            type="button"
+            className="primary-cta compact"
+            onClick={() => {
+              api.trackSponsorClick().catch(() => {});
+              window.open(sponsorBanner.url, '_blank', 'noreferrer');
+            }}
+          >
+            {sponsorBanner.ctaText || 'Check Offer'} <ExternalLink size={13} />
+          </button>
+        </section>
+      )}
 
       {/* Spin & Save Wheel Modal */}
       {showSpinModal && (

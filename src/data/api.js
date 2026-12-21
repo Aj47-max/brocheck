@@ -119,6 +119,13 @@ function loadLocalDb() {
       if (!Array.isArray(parsed.confessions)) parsed.confessions = [];
       if (!Array.isArray(parsed.rooms)) parsed.rooms = [];
       if (!Array.isArray(parsed.elections)) parsed.elections = [];
+      if (!Array.isArray(parsed.affiliateDeals)) parsed.affiliateDeals = [];
+      if (!parsed.settings?.sponsorBanner) {
+        parsed.settings = {
+          ...(parsed.settings || {}),
+          sponsorBanner: { enabled: false, tag: 'CAMPUS SPONSOR', title: '', subtitle: '', ctaText: 'Check Offer', url: '', clicks: 0 },
+        };
+      }
       return parsed;
     }
   } catch {
@@ -132,7 +139,17 @@ function loadLocalDb() {
       proPriceQuarterly: 79,
       proPlusPrice: 499,
       superVotePrice: 10,
+      sponsorBanner: {
+        enabled: false,
+        tag: 'CAMPUS SPONSOR',
+        title: '',
+        subtitle: '',
+        ctaText: 'Check Offer',
+        url: '',
+        clicks: 0,
+      },
     },
+    affiliateDeals: [],
     users: [
       {
         id: 'usr-admin-1',
@@ -238,7 +255,65 @@ async function localRequest(path, options = {}) {
   const deviceId = getDeviceId();
 
   if (path === '/api/config') {
-    return { settings: db.settings };
+    return { settings: db.settings, affiliateDeals: db.affiliateDeals || [] };
+  }
+
+  if (path === '/api/deals') {
+    return {
+      deals: db.affiliateDeals || [],
+      sponsorBanner: db.settings?.sponsorBanner || { enabled: false },
+    };
+  }
+
+  const dealClickMatch = path.match(/^\/api\/deals\/([^/]+)\/click$/);
+  if (dealClickMatch) {
+    const deal = (db.affiliateDeals || []).find((d) => d.id === dealClickMatch[1]);
+    if (!deal) throw new Error('Deal not found');
+    deal.clicks = Number(deal.clicks || 0) + 1;
+    saveLocalDb(db);
+    return { clicks: deal.clicks, url: deal.url };
+  }
+
+  if (path === '/api/sponsor/click') {
+    if (db.settings?.sponsorBanner) {
+      db.settings.sponsorBanner.clicks = Number(db.settings.sponsorBanner.clicks || 0) + 1;
+      saveLocalDb(db);
+    }
+    return { clicks: Number(db.settings?.sponsorBanner?.clicks || 0) };
+  }
+
+  if (path === '/api/admin/deals' && options.method === 'POST') {
+    const user = getLocalSessionUser(db);
+    if (!user || user.role !== 'admin') throw new Error('Admin access required');
+    const brand = String(body.brand || '').trim();
+    const offer = String(body.offer || '').trim();
+    const url = String(body.url || '').trim();
+    if (!brand || !offer || !/^https?:\/\//i.test(url)) {
+      throw new Error('Brand, Offer aur valid https:// Affiliate Link daalein.');
+    }
+    db.affiliateDeals = db.affiliateDeals || [];
+    const deal = {
+      id: `deal-${Date.now()}`,
+      brand,
+      offer,
+      code: String(body.code || '').trim().toUpperCase(),
+      badge: String(body.badge || 'Affiliate').trim(),
+      url,
+      clicks: 0,
+      createdAt: new Date().toISOString(),
+    };
+    db.affiliateDeals.unshift(deal);
+    saveLocalDb(db);
+    return { deal, deals: db.affiliateDeals };
+  }
+
+  const adminDealDelMatch = path.match(/^\/api\/admin\/deals\/([^/]+)$/);
+  if (adminDealDelMatch && options.method === 'DELETE') {
+    const user = getLocalSessionUser(db);
+    if (!user || user.role !== 'admin') throw new Error('Admin access required');
+    db.affiliateDeals = (db.affiliateDeals || []).filter((d) => d.id !== adminDealDelMatch[1]);
+    saveLocalDb(db);
+    return { ok: true, deals: db.affiliateDeals };
   }
 
   if (path === '/api/auth/register') {
@@ -653,11 +728,15 @@ async function localRequest(path, options = {}) {
       payments: db.payments,
       nominations: db.nominations || [],
       superVotes: db.superVotes || [],
+      affiliateDeals: db.affiliateDeals || [],
       electionsCount: (db.elections || []).length,
       stats: {
         totalCustomers: customers.length,
         proCustomers: customers.filter((c) => c.isPro).length,
         proPlusCustomers: customers.filter((c) => c.isProPlus).length,
+        affiliateClicks:
+          (db.affiliateDeals || []).reduce((s, d) => s + Number(d.clicks || 0), 0) +
+          Number(db.settings?.sponsorBanner?.clicks || 0),
         pendingPayments:
           db.payments.filter((p) => p.status === 'pending').length +
           (db.nominations || []).filter((n) => n.status === 'pending').length +
@@ -719,12 +798,24 @@ async function localRequest(path, options = {}) {
     const merchantUpiId = String(body.merchantUpiId || '').trim();
     if (!merchantUpiId.includes('@')) throw new Error('Valid UPI ID daalein.');
     db.settings = {
+      ...db.settings,
       merchantUpiId,
       merchantName: String(body.merchantName || '').trim() || db.settings.merchantName,
       proPriceMonthly: Math.max(1, Number(body.proPriceMonthly) || db.settings.proPriceMonthly),
       proPriceQuarterly: Math.max(1, Number(body.proPriceQuarterly) || db.settings.proPriceQuarterly),
       proPlusPrice: Math.max(1, Number(body.proPlusPrice) || db.settings.proPlusPrice || 499),
       superVotePrice: Math.max(1, Number(body.superVotePrice) || db.settings.superVotePrice || 10),
+      sponsorBanner: body.sponsorBanner
+        ? {
+            enabled: Boolean(body.sponsorBanner.enabled),
+            tag: String(body.sponsorBanner.tag || 'CAMPUS SPONSOR').trim(),
+            title: String(body.sponsorBanner.title || '').trim(),
+            subtitle: String(body.sponsorBanner.subtitle || '').trim(),
+            ctaText: String(body.sponsorBanner.ctaText || 'Check Offer').trim(),
+            url: String(body.sponsorBanner.url || '').trim(),
+            clicks: Number(db.settings?.sponsorBanner?.clicks || 0),
+          }
+        : db.settings?.sponsorBanner || { enabled: false, clicks: 0 },
     };
     saveLocalDb(db);
     return { settings: db.settings };
@@ -992,6 +1083,12 @@ async function request(path, options = {}) {
 
 export const api = {
   getConfig: () => request('/api/config'),
+  getDeals: () => request('/api/deals'),
+  trackDealClick: (id) => request(`/api/deals/${id}/click`, { method: 'POST' }),
+  trackSponsorClick: () => request('/api/sponsor/click', { method: 'POST' }),
+  addAdminDeal: (payload) =>
+    request('/api/admin/deals', { method: 'POST', body: JSON.stringify(payload) }),
+  deleteAdminDeal: (id) => request(`/api/admin/deals/${id}`, { method: 'DELETE' }),
   login: (payload) => request('/api/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
   register: (payload) => request('/api/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
   me: () => request('/api/auth/me'),
