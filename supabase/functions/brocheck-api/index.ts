@@ -235,6 +235,7 @@ function sanitizeUser(user: any) {
     referralCount: Number(safe.referralCount || 0),
     streakDays: Number(safe.streakDays || 0),
     xp: Number(safe.xp || 0),
+    lastBudgetResetAt: safe.lastBudgetResetAt || null,
     proExpiresAt: safe.proExpiresAt || null,
     tempProActive,
     notifications: {
@@ -304,6 +305,7 @@ function defaultSettings() {
     proPriceQuarterly: 79,
     proPlusPrice: 499,
     superVotePrice: 10,
+    budgetResetPrice: 18,
     mail: {
       smtpHost: "smtp.gmail.com",
       smtpPort: 465,
@@ -769,13 +771,22 @@ Deno.serve(async (req: Request) => {
       const settings = await getSettings();
       const rawUtr = String(body.utr || "").trim();
       const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
-      const plan = body.plan === "pro_plus" ? "pro_plus" : body.plan === "quarterly" ? "quarterly" : "monthly";
+      const plan =
+        body.plan === "budget_reset"
+          ? "budget_reset"
+          : body.plan === "pro_plus"
+            ? "pro_plus"
+            : body.plan === "quarterly"
+              ? "quarterly"
+              : "monthly";
       const amount =
-        plan === "pro_plus"
-          ? settings.proPlusPrice || 499
-          : plan === "quarterly"
-            ? settings.proPriceQuarterly
-            : settings.proPriceMonthly;
+        plan === "budget_reset"
+          ? settings.budgetResetPrice || 18
+          : plan === "pro_plus"
+            ? settings.proPlusPrice || 499
+            : plan === "quarterly"
+              ? settings.proPriceQuarterly
+              : settings.proPriceMonthly;
       const payment = {
         id: `pay-${Date.now()}`,
         userId: user.id,
@@ -799,7 +810,13 @@ Deno.serve(async (req: Request) => {
       if (!user) return sendJson(401, { error: "Unauthorized" });
       const payments = (await getStoreValue<any[]>("payments", [])).filter((p) => p.userId === user.id);
       const safe = sanitizeUser(user);
-      return sendJson(200, { payments, isPro: safe.isPro, isProPlus: safe.isProPlus });
+      return sendJson(200, {
+        payments,
+        isPro: safe.isPro,
+        isProPlus: safe.isProPlus,
+        lastBudgetResetAt: safe.lastBudgetResetAt || null,
+        user: safe,
+      });
     }
 
     // Elections: List active & pastWinners
@@ -1342,6 +1359,7 @@ Deno.serve(async (req: Request) => {
         proPriceQuarterly: Math.max(1, Number(body.proPriceQuarterly) || settings.proPriceQuarterly),
         proPlusPrice: Math.max(1, Number(body.proPlusPrice) || settings.proPlusPrice),
         superVotePrice: Math.max(1, Number(body.superVotePrice) || settings.superVotePrice),
+        budgetResetPrice: Math.max(1, Number(body.budgetResetPrice) || settings.budgetResetPrice || 18),
         mail: body.mail
           ? {
               ...settings.mail,
@@ -1395,12 +1413,21 @@ Deno.serve(async (req: Request) => {
       if (action === "approved") {
         const target = await getUserById(payment.userId);
         if (target) {
-          target.isPro = true;
-          if (payment.plan === "pro_plus") {
-            target.isProPlus = true;
-            target.tier = "pro_plus";
-          } else if (target.tier !== "pro_plus") {
-            target.tier = "pro";
+          if (payment.plan === "budget_reset") {
+            const nowIso = new Date().toISOString();
+            target.lastBudgetResetAt = nowIso;
+            if (target.appState && typeof target.appState === "object") {
+              target.appState.expenses = [];
+              target.appState.updatedAt = nowIso;
+            }
+          } else {
+            target.isPro = true;
+            if (payment.plan === "pro_plus") {
+              target.isProPlus = true;
+              target.tier = "pro_plus";
+            } else if (target.tier !== "pro_plus") {
+              target.tier = "pro";
+            }
           }
           await saveUser(target);
         }
@@ -1511,11 +1538,20 @@ Deno.serve(async (req: Request) => {
           await setStoreValue("payments", payments);
           const t = await getUserById(pay.userId);
           if (t) {
-            t.isPro = true;
-            if (pay.plan === "pro_plus") {
-              t.isProPlus = true;
-              t.tier = "pro_plus";
-            } else if (t.tier !== "pro_plus") t.tier = "pro";
+            if (pay.plan === "budget_reset") {
+              const nowIso = new Date().toISOString();
+              t.lastBudgetResetAt = nowIso;
+              if (t.appState && typeof t.appState === "object") {
+                t.appState.expenses = [];
+                t.appState.updatedAt = nowIso;
+              }
+            } else {
+              t.isPro = true;
+              if (pay.plan === "pro_plus") {
+                t.isProPlus = true;
+                t.tier = "pro_plus";
+              } else if (t.tier !== "pro_plus") t.tier = "pro";
+            }
             await saveUser(t);
           }
           matched = true;
@@ -1563,10 +1599,39 @@ Deno.serve(async (req: Request) => {
       const clientOrderId = `BC_${Date.now()}`;
       let amount = settings.proPriceMonthly || 29;
       let note = "BroCheck Pro";
-      if (kind === "subscription") {
-        const plan = body.plan === "pro_plus" ? "pro_plus" : body.plan === "quarterly" ? "quarterly" : "monthly";
-        amount = plan === "pro_plus" ? settings.proPlusPrice || 499 : plan === "quarterly" ? settings.proPriceQuarterly : settings.proPriceMonthly;
-        note = `BroCheck ${plan}`;
+      let localRecordId = `pay-${Date.now()}`;
+      if (kind === "subscription" || kind === "budget_reset") {
+        const plan =
+          kind === "budget_reset"
+            ? "budget_reset"
+            : body.plan === "pro_plus"
+              ? "pro_plus"
+              : body.plan === "quarterly"
+                ? "quarterly"
+                : "monthly";
+        amount =
+          plan === "budget_reset"
+            ? settings.budgetResetPrice || 18
+            : plan === "pro_plus"
+              ? settings.proPlusPrice || 499
+              : plan === "quarterly"
+                ? settings.proPriceQuarterly
+                : settings.proPriceMonthly;
+        note = plan === "budget_reset" ? "BroCheck Reset Used" : `BroCheck ${plan}`;
+        const payments = await getStoreValue<any[]>("payments", []);
+        payments.unshift({
+          id: localRecordId,
+          userId: user.id,
+          userName: user.name,
+          userEmail: user.email,
+          plan,
+          amount,
+          utr: clientOrderId,
+          paidToUpi: settings.merchantUpiId,
+          status: "pending",
+          createdAt: new Date().toISOString(),
+        });
+        await setStoreValue("payments", payments);
       } else if (kind === "nomination") {
         amount = settings.proPlusPrice || 499;
         note = "Candidate Nomination";
@@ -1586,7 +1651,7 @@ Deno.serve(async (req: Request) => {
       const d = await r.json().catch(() => ({}));
       if (!r.ok) return sendJson(400, { error: d.message || d.error || "Rupeo order failed" });
       const order = d.data || d;
-      return sendJson(201, { kind, recordId: clientOrderId, order });
+      return sendJson(201, { kind, recordId: localRecordId, order });
     }
 
     if (method === "POST" && pathname === "/api/rupeo/check-order") {
@@ -1603,7 +1668,33 @@ Deno.serve(async (req: Request) => {
       const d = await r.json().catch(() => ({}));
       const order = d.data || d;
       const st = String(order.status || "").toLowerCase();
-      return sendJson(200, { order, paid: st === "paid" || st === "success" || st === "completed", user: sanitizeUser(user) });
+      const paid = st === "paid" || st === "success" || st === "completed";
+      if (paid && body.recordId) {
+        const payments = await getStoreValue<any[]>("payments", []);
+        const pay = payments.find((x) => x.id === body.recordId);
+        if (pay && pay.status !== "approved") {
+          pay.status = "approved";
+          pay.autoVerified = true;
+          pay.reviewedAt = new Date().toISOString();
+          await setStoreValue("payments", payments);
+          if (pay.plan === "budget_reset") {
+            const nowIso = new Date().toISOString();
+            user.lastBudgetResetAt = nowIso;
+            if (user.appState && typeof user.appState === "object") {
+              user.appState.expenses = [];
+              user.appState.updatedAt = nowIso;
+            }
+          } else {
+            user.isPro = true;
+            if (pay.plan === "pro_plus") {
+              user.isProPlus = true;
+              user.tier = "pro_plus";
+            } else if (user.tier !== "pro_plus") user.tier = "pro";
+          }
+          await saveUser(user);
+        }
+      }
+      return sendJson(200, { order, paid, user: sanitizeUser(user) });
     }
 
     return sendJson(404, { error: "API route not found" });

@@ -27,6 +27,7 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
   const [proPriceQuarterly, setProPriceQuarterly] = useState('79');
   const [proPlusPrice, setProPlusPrice] = useState('499');
   const [superVotePrice, setSuperVotePrice] = useState('10');
+  const [budgetResetPrice, setBudgetResetPrice] = useState('18');
   const [smtpHost, setSmtpHost] = useState('smtp.gmail.com');
   const [smtpPort, setSmtpPort] = useState('465');
   const [smtpUser, setSmtpUser] = useState('');
@@ -62,6 +63,7 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
       setProPriceQuarterly(String(data.settings.proPriceQuarterly || 79));
       setProPlusPrice(String(data.settings.proPlusPrice || 499));
       setSuperVotePrice(String(data.settings.superVotePrice || 10));
+      setBudgetResetPrice(String(data.settings.budgetResetPrice || 18));
       setSmtpHost(data.settings.mail?.smtpHost || 'smtp.gmail.com');
       setSmtpPort(String(data.settings.mail?.smtpPort || 465));
       setSmtpUser(data.settings.mail?.smtpUser || '');
@@ -101,6 +103,7 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
         proPriceQuarterly: Number(proPriceQuarterly),
         proPlusPrice: Number(proPlusPrice),
         superVotePrice: Number(superVotePrice),
+        budgetResetPrice: Number(budgetResetPrice),
         mail: {
           smtpHost,
           smtpPort: Number(smtpPort) || 465,
@@ -366,15 +369,26 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
               />
             </label>
           </div>
-          <label>
-            <span>Fun Contest Super-Vote Price (₹ for +5 Votes)</span>
-            <input
-              type="number"
-              min="1"
-              value={superVotePrice}
-              onChange={(e) => setSuperVotePrice(e.target.value)}
-            />
-          </label>
+          <div className="two-col-inputs">
+            <label>
+              <span>Super-Vote Price (₹)</span>
+              <input
+                type="number"
+                min="1"
+                value={superVotePrice}
+                onChange={(e) => setSuperVotePrice(e.target.value)}
+              />
+            </label>
+            <label>
+              <span>Budget Reset Fee (₹)</span>
+              <input
+                type="number"
+                min="1"
+                value={budgetResetPrice}
+                onChange={(e) => setBudgetResetPrice(e.target.value)}
+              />
+            </label>
+          </div>
 
           <details className="mail-details-box">
             <summary>📧 Real Email OTP Settings (Gmail SMTP / Resend)</summary>
@@ -902,8 +916,15 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
                   </div>
                 </div>
                 <div className="utr-line">
-                  Plan: <b>{p.plan === 'pro_plus' ? 'Premium+ (Election)' : p.plan}</b> • UTR:{' '}
-                  <code>{p.utr}</code>
+                  Plan:{' '}
+                  <b>
+                    {p.plan === 'budget_reset'
+                      ? 'Reset Total Used 🔄'
+                      : p.plan === 'pro_plus'
+                        ? 'Premium+ (Election)'
+                        : p.plan}
+                  </b>{' '}
+                  • UTR: <code>{p.utr}</code>
                 </div>
                 {p.status === 'pending' && (
                   <div className="admin-review-actions">
@@ -912,7 +933,8 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
                       className="approve-btn"
                       onClick={() => handleReview(p.id, 'approve')}
                     >
-                      <Check size={14} /> Approve Plan
+                      <Check size={14} />{' '}
+                      {p.plan === 'budget_reset' ? 'Approve & Reset Used' : 'Approve Plan'}
                     </button>
                     <button
                       type="button"

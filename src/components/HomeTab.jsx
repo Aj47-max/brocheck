@@ -1,8 +1,23 @@
-import React, { useState, useMemo } from 'react';
-import { Flame, Plus, Trash2, Sparkles, Lock, Filter, CheckCircle2, Disc, ExternalLink } from 'lucide-react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import {
+  Flame,
+  Plus,
+  Trash2,
+  Sparkles,
+  Lock,
+  Filter,
+  CheckCircle2,
+  Disc,
+  ExternalLink,
+  RotateCcw,
+  Copy,
+  QrCode,
+  Zap,
+  RefreshCw,
+} from 'lucide-react';
 import { CATEGORIES, QUICK_PRESETS, ROAST_MODES, getBrokeStatus } from '../data/roastEngine';
 import { api } from '../data/api';
-import { formatINR, getTodayKey, getYesterdayKey } from '../data/storage';
+import { buildUpiLink, formatINR, getTodayKey, getYesterdayKey } from '../data/storage';
 
 const SPIN_REWARDS = [
   { id: 'xp100', label: '+100 BroXP', emoji: '✨', color: '#C8FF3D', xp: 100 },
@@ -15,6 +30,7 @@ const SPIN_REWARDS = [
 
 export function HomeTab({
   profile,
+  settings,
   expenses,
   latestRoast,
   sponsorBanner,
@@ -24,8 +40,16 @@ export function HomeTab({
   onOpenPro,
   onDailyCheckIn,
   onSpinReward,
+  onUserUpdated,
+  showToast,
 }) {
   const [showCustomModal, setShowCustomModal] = useState(false);
+  const [showResetModal, setShowResetModal] = useState(false);
+  const [resetUtr, setResetUtr] = useState('');
+  const [showResetQr, setShowResetQr] = useState(false);
+  const [resetLoading, setResetLoading] = useState(false);
+  const [pendingResetPay, setPendingResetPay] = useState(null);
+  const [rupeoResetOrder, setRupeoResetOrder] = useState(null);
   const [showSpinModal, setShowSpinModal] = useState(false);
   const [spinning, setSpinning] = useState(false);
   const [wheelAngle, setWheelAngle] = useState(0);
@@ -50,6 +74,100 @@ export function HomeTab({
   const todayKey = getTodayKey();
   const checkedInToday = profile.lastCheckInDate === todayKey;
   const spunToday = profile.lastSpinDate === todayKey;
+  const resetFee = settings?.budgetResetPrice || 18;
+  const resetUpiLink = buildUpiLink(
+    settings?.merchantUpiId || 'ahirarjun47-8@oksbi',
+    settings?.merchantName || 'A. J • BroCheck',
+    resetFee,
+    'BroCheck Reset Used (18)'
+  );
+
+  const checkPendingReset = useCallback(async (showStatusMsg = false) => {
+    try {
+      const res = await api.myPayments();
+      const pending = (res.payments || []).find(
+        (p) => p.plan === 'budget_reset' && p.status === 'pending'
+      );
+      setPendingResetPay(pending || null);
+      if (res.user && onUserUpdated) {
+        onUserUpdated(res.user);
+      }
+      if (showStatusMsg) {
+        if (
+          res.lastBudgetResetAt &&
+          (!profile.appliedBudgetResetAt ||
+            new Date(res.lastBudgetResetAt).getTime() > new Date(profile.appliedBudgetResetAt).getTime())
+        ) {
+          showToast?.('🎉 Reset Approved! Total Used ₹0 ho gaya!');
+          setShowResetModal(false);
+        } else if (pending) {
+          showToast?.(`Status: Pending Verification (UTR: ${pending.utr}) ⏳`);
+        } else {
+          showToast?.('Koi pending reset request nahi mila.');
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }, [onUserUpdated, profile.appliedBudgetResetAt, showToast]);
+
+  useEffect(() => {
+    checkPendingReset(false);
+  }, [checkPendingReset]);
+
+  async function handleSubmitResetUtr(e) {
+    e.preventDefault();
+    setResetLoading(true);
+    try {
+      const res = await api.submitPayment({ plan: 'budget_reset', utr: resetUtr });
+      setPendingResetPay(res.payment);
+      setResetUtr('');
+      showToast?.(`₹${resetFee} Reset request submitted! Verify hote hi Total Used ₹0 ho jayega ✅`);
+    } catch (err) {
+      showToast?.(err.message);
+    } finally {
+      setResetLoading(false);
+    }
+  }
+
+  async function handleRupeoResetPay() {
+    setResetLoading(true);
+    try {
+      const res = await api.createRupeoOrder({ kind: 'budget_reset' });
+      setRupeoResetOrder({ recordId: res.recordId, order: res.order });
+      const url = res.order?.upi_intent || res.order?.payment_url;
+      if (url) window.open(url, '_blank', 'noreferrer');
+      showToast?.(`Rupeo order ready! Pay ₹${resetFee} karke Verify dabayein ⚡`);
+    } catch (err) {
+      showToast?.(err.message);
+    } finally {
+      setResetLoading(false);
+    }
+  }
+
+  async function handleCheckRupeoReset() {
+    if (!rupeoResetOrder?.order?.order_id) return;
+    setResetLoading(true);
+    try {
+      const res = await api.checkRupeoOrder({
+        orderId: rupeoResetOrder.order.order_id,
+        recordId: rupeoResetOrder.recordId,
+      });
+      if (res.paid) {
+        setRupeoResetOrder(null);
+        setPendingResetPay(null);
+        setShowResetModal(false);
+        if (res.user && onUserUpdated) onUserUpdated(res.user);
+        showToast?.('🎉 Payment Verified! Total Used ₹0 par reset ho gaya');
+      } else {
+        showToast?.(`Status: ${res.order?.status || 'pending'} • Pay karne ke baad check karein`);
+      }
+    } catch (err) {
+      showToast?.(err.message);
+    } finally {
+      setResetLoading(false);
+    }
+  }
   const nextStreakDay =
     profile.lastCheckInDate === getYesterdayKey() ? (profile.streakDays || 0) + 1 : 1;
 
@@ -144,6 +262,22 @@ export function HomeTab({
                 {formatINR(totalSpent)} / {formatINR(profile.monthlyBudget)}
               </strong>
             </div>
+            {(totalSpent > 0 || pendingResetPay) && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="mini-action upi"
+                  onClick={() => setShowResetModal(true)}
+                >
+                  <RotateCcw size={12} />
+                  <span>
+                    {pendingResetPay
+                      ? `Reset Pending (${formatINR(resetFee)}) ⏳`
+                      : `Reset Used (${formatINR(resetFee)})`}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
         </div>
 
@@ -451,6 +585,124 @@ export function HomeTab({
               </div>
               <button type="submit" className="primary-cta">
                 Log &amp; Get Roasted 🔥
+              </button>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ₹18 Budget Reset Modal */}
+      {showResetModal && (
+        <div className="modal-backdrop" onClick={() => setShowResetModal(false)}>
+          <div className="modal-sheet checkout-sheet" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-head">
+              <h3>🔄 Reset Total Used ({formatINR(resetFee)})</h3>
+              <button type="button" className="close-x" onClick={() => setShowResetModal(false)}>
+                ✕
+              </button>
+            </div>
+
+            <div className="plus-highlight-box">
+              <RotateCcw size={15} />
+              <span>
+                Abhi aapka used <b>{formatINR(totalSpent)}</b> ({status.pct}%) hai. Sirf{' '}
+                <b>{formatINR(resetFee)}</b> pay karke aap apna Total Used wapas <b>₹0</b> par reset kar sakte ho (Streak, Splits &amp; Goals safe rahenge)!
+              </span>
+            </div>
+
+            {pendingResetPay && (
+              <div className="vote-receipt-banner" style={{ justifyContent: 'space-between', flexWrap: 'wrap', marginBottom: 10 }}>
+                <span>⏳ Reset Pending • UTR: <b>{pendingResetPay.utr}</b></span>
+                <button
+                  type="button"
+                  className="mini-action copy"
+                  onClick={() => checkPendingReset(true)}
+                >
+                  <RefreshCw size={12} /> Check Status
+                </button>
+              </div>
+            )}
+
+            {settings?.rupeoEnabled && (
+              <div className="plus-highlight-box" style={{ flexDirection: 'column', gap: 6, marginBottom: 10 }}>
+                {!rupeoResetOrder ? (
+                  <button
+                    type="button"
+                    className="primary-cta"
+                    disabled={resetLoading}
+                    onClick={handleRupeoResetPay}
+                  >
+                    <Zap size={15} /> Instant Pay {formatINR(resetFee)} via Rupeo (Auto-Reset)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="primary-cta"
+                    disabled={resetLoading}
+                    onClick={handleCheckRupeoReset}
+                  >
+                    <RefreshCw size={15} /> Verify Rupeo Payment ({rupeoResetOrder.order?.order_id})
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="upi-pay-box" style={{ flexDirection: 'column', alignItems: 'stretch', marginBottom: 10 }}>
+              <div className="upi-meta">
+                <span className="eyebrow">PAY {formatINR(resetFee)} TO RESET BUDGET</span>
+                <div className="upi-id-row">
+                  <code>{settings?.merchantUpiId || 'ahirarjun47-8@oksbi'}</code>
+                  <button
+                    type="button"
+                    className="mini-action copy"
+                    onClick={() => {
+                      const upi = settings?.merchantUpiId || 'ahirarjun47-8@oksbi';
+                      if (navigator.clipboard) navigator.clipboard.writeText(upi).catch(() => {});
+                      showToast?.(`Copied UPI: ${upi}`);
+                    }}
+                  >
+                    <Copy size={13} /> Copy
+                  </button>
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                  <a href={resetUpiLink} className="primary-cta compact" style={{ flex: 1 }}>
+                    <ExternalLink size={14} /> Pay {formatINR(resetFee)} via UPI
+                  </a>
+                  <button
+                    type="button"
+                    className="mini-action copy"
+                    onClick={() => setShowResetQr((v) => !v)}
+                  >
+                    <QrCode size={14} /> {showResetQr ? 'Hide QR' : 'Show QR'}
+                  </button>
+                </div>
+              </div>
+
+              {showResetQr && (
+                <div className="qr-frame" style={{ alignSelf: 'center', marginTop: 6 }}>
+                  <img
+                    src="/merchant-qr.png"
+                    alt="Arjun GPay UPI QR Code"
+                    className="qr-img"
+                    style={{ width: 170, height: 'auto', borderRadius: 10 }}
+                  />
+                </div>
+              )}
+            </div>
+
+            <form onSubmit={handleSubmitResetUtr} className="stack-form">
+              <label>
+                <span>{formatINR(resetFee)} Payment UTR / Ref ID</span>
+                <input
+                  type="text"
+                  value={resetUtr}
+                  onChange={(e) => setResetUtr(e.target.value)}
+                  placeholder="e.g. 435219874512"
+                  required
+                />
+              </label>
+              <button type="submit" className="primary-cta" disabled={resetLoading}>
+                <RotateCcw size={15} /> {resetLoading ? 'Submitting...' : `Submit UTR & Reset (${formatINR(resetFee)})`}
               </button>
             </form>
           </div>

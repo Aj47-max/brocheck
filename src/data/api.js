@@ -162,6 +162,9 @@ function loadLocalDb() {
       if (!parsed.settings?.superVotePrice) {
         parsed.settings = { ...(parsed.settings || {}), superVotePrice: 10 };
       }
+      if (!parsed.settings?.budgetResetPrice) {
+        parsed.settings = { ...(parsed.settings || {}), budgetResetPrice: 18 };
+      }
       if (!Array.isArray(parsed.superVotes)) parsed.superVotes = [];
       if (!Array.isArray(parsed.confessions)) parsed.confessions = [];
       if (!Array.isArray(parsed.rooms)) parsed.rooms = [];
@@ -186,6 +189,7 @@ function loadLocalDb() {
       proPriceQuarterly: 79,
       proPlusPrice: 499,
       superVotePrice: 10,
+      budgetResetPrice: 18,
       sponsorBanner: {
         enabled: false,
         tag: 'CAMPUS SPONSOR',
@@ -370,6 +374,7 @@ function sanitize(u) {
     referralCount: Number(safe.referralCount || 0),
     streakDays: Number(safe.streakDays || 0),
     xp: Number(safe.xp || 0),
+    lastBudgetResetAt: safe.lastBudgetResetAt || null,
     proExpiresAt: safe.proExpiresAt || null,
     tempProActive,
     notifications: {
@@ -656,13 +661,21 @@ async function localRequest(path, options = {}) {
     const rawUtr = String(body.utr || '').trim();
     const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
     const plan =
-      body.plan === 'pro_plus' ? 'pro_plus' : body.plan === 'quarterly' ? 'quarterly' : 'monthly';
+      body.plan === 'budget_reset'
+        ? 'budget_reset'
+        : body.plan === 'pro_plus'
+          ? 'pro_plus'
+          : body.plan === 'quarterly'
+            ? 'quarterly'
+            : 'monthly';
     const amount =
-      plan === 'pro_plus'
-        ? db.settings.proPlusPrice || 499
-        : plan === 'quarterly'
-          ? db.settings.proPriceQuarterly
-          : db.settings.proPriceMonthly;
+      plan === 'budget_reset'
+        ? db.settings.budgetResetPrice || 18
+        : plan === 'pro_plus'
+          ? db.settings.proPlusPrice || 499
+          : plan === 'quarterly'
+            ? db.settings.proPriceQuarterly
+            : db.settings.proPriceMonthly;
     const payment = {
       id: `pay-${Date.now()}`,
       userId: user.id,
@@ -688,6 +701,8 @@ async function localRequest(path, options = {}) {
       payments: db.payments.filter((p) => p.userId === user.id),
       isPro: safe.isPro,
       isProPlus: safe.isProPlus,
+      lastBudgetResetAt: safe.lastBudgetResetAt || null,
+      user: safe,
     };
   }
 
@@ -1012,6 +1027,7 @@ async function localRequest(path, options = {}) {
       proPriceQuarterly: Math.max(1, Number(body.proPriceQuarterly) || db.settings.proPriceQuarterly),
       proPlusPrice: Math.max(1, Number(body.proPlusPrice) || db.settings.proPlusPrice || 499),
       superVotePrice: Math.max(1, Number(body.superVotePrice) || db.settings.superVotePrice || 10),
+      budgetResetPrice: Math.max(1, Number(body.budgetResetPrice) || db.settings.budgetResetPrice || 18),
       sponsorBanner: body.sponsorBanner
         ? {
             enabled: Boolean(body.sponsorBanner.enabled),
@@ -1038,12 +1054,21 @@ async function localRequest(path, options = {}) {
     if (payment.status === 'approved') {
       const target = db.users.find((u) => u.id === payment.userId);
       if (target) {
-        target.isPro = true;
-        if (payment.plan === 'pro_plus') {
-          target.isProPlus = true;
-          target.tier = 'pro_plus';
-        } else if (target.tier !== 'pro_plus') {
-          target.tier = 'pro';
+        if (payment.plan === 'budget_reset') {
+          const nowIso = new Date().toISOString();
+          target.lastBudgetResetAt = nowIso;
+          if (target.appState && typeof target.appState === 'object') {
+            target.appState.expenses = [];
+            target.appState.updatedAt = nowIso;
+          }
+        } else {
+          target.isPro = true;
+          if (payment.plan === 'pro_plus') {
+            target.isProPlus = true;
+            target.tier = 'pro_plus';
+          } else if (target.tier !== 'pro_plus') {
+            target.tier = 'pro';
+          }
         }
       }
     }

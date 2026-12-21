@@ -52,6 +52,7 @@ export default function App() {
     proPriceQuarterly: 79,
     proPlusPrice: 499,
     superVotePrice: 10,
+    budgetResetPrice: 18,
     sponsorBanner: { enabled: false },
   });
 
@@ -65,6 +66,21 @@ export default function App() {
     }, 450);
     return () => clearTimeout(timer);
   }, [authUser, state]);
+
+  // Automatically clear Total Used when Admin/Rupeo approves a ₹18 Budget Reset payment
+  useEffect(() => {
+    const serverReset = authUser?.lastBudgetResetAt;
+    if (!authUser || !serverReset) return;
+    const applied = state?.profile?.appliedBudgetResetAt;
+    if (!applied || new Date(serverReset).getTime() > new Date(applied).getTime()) {
+      setState((prev) => ({
+        ...prev,
+        expenses: [],
+        profile: { ...prev.profile, appliedBudgetResetAt: serverReset },
+      }));
+      showToast('🔄 Total Used ₹0 par Reset ho gaya! Fresh tracking shuru 🚀');
+    }
+  }, [authUser?.lastBudgetResetAt, authUser, state?.profile?.appliedBudgetResetAt, showToast]);
 
   const showToast = useCallback((msg) => {
     setToast(msg);
@@ -454,6 +470,7 @@ export default function App() {
         {activeTab === 'home' && (
           <HomeTab
             profile={effectiveProfile}
+            settings={settings}
             expenses={state.expenses}
             latestRoast={latestRoast}
             sponsorBanner={settings.sponsorBanner}
@@ -463,6 +480,8 @@ export default function App() {
             onOpenPro={() => openCheckoutWithPlan('monthly')}
             onDailyCheckIn={handleDailyCheckIn}
             onSpinReward={handleSpinReward}
+            onUserUpdated={(updated) => setAuthUser(updated)}
+            showToast={showToast}
           />
         )}
         {activeTab === 'split' && (

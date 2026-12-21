@@ -252,6 +252,7 @@ function createInitialDb() {
       proPriceQuarterly: 79,
       proPlusPrice: 499,
       superVotePrice: 10,
+      budgetResetPrice: 18,
       mail: {
         smtpHost: '',
         smtpPort: 465,
@@ -389,6 +390,10 @@ function normalizeLoadedDb(db) {
   }
   if (!db.settings.superVotePrice) {
     db.settings.superVotePrice = 10;
+    dirty = true;
+  }
+  if (!db.settings.budgetResetPrice) {
+    db.settings.budgetResetPrice = 18;
     dirty = true;
   }
   if (!Array.isArray(db.nominations)) {
@@ -577,6 +582,7 @@ export function sanitizeUser(user) {
     referralCount: Number(safe.referralCount || 0),
     streakDays: Number(safe.streakDays || 0),
     xp: Number(safe.xp || 0),
+    lastBudgetResetAt: safe.lastBudgetResetAt || null,
     proExpiresAt: safe.proExpiresAt || null,
     tempProActive,
     notifications: {

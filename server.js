@@ -101,6 +101,26 @@ function parseUpiNotification(title = '', text = '') {
   return { amount, utr, combined: combined.slice(0, 240) };
 }
 
+function applyApprovedPayment(targetUser, payment) {
+  if (!targetUser || !payment) return;
+  if (payment.plan === 'budget_reset') {
+    const nowIso = new Date().toISOString();
+    targetUser.lastBudgetResetAt = nowIso;
+    if (targetUser.appState && typeof targetUser.appState === 'object') {
+      targetUser.appState.expenses = [];
+      targetUser.appState.updatedAt = nowIso;
+    }
+    return;
+  }
+  targetUser.isPro = true;
+  if (payment.plan === 'pro_plus') {
+    targetUser.isProPlus = true;
+    targetUser.tier = 'pro_plus';
+  } else if (targetUser.tier !== 'pro_plus') {
+    targetUser.tier = 'pro';
+  }
+}
+
 function autoMatchAndApprove(db, { amount, utr, rawText }) {
   const now = Date.now();
   const maxAgeMs = 45 * 60 * 1000;
@@ -115,16 +135,8 @@ function autoMatchAndApprove(db, { amount, utr, rawText }) {
       pay.autoVerified = true;
       pay.reviewedAt = new Date().toISOString();
       const target = db.users.find((u) => u.id === pay.userId);
-      if (target) {
-        target.isPro = true;
-        if (pay.plan === 'pro_plus') {
-          target.isProPlus = true;
-          target.tier = 'pro_plus';
-        } else if (target.tier !== 'pro_plus') {
-          target.tier = 'pro';
-        }
-      }
-      return { matched: true, kind: 'subscription', id: pay.id, amount: pay.amount, label: `${pay.userName} (${pay.plan})` };
+      applyApprovedPayment(target, pay);
+      return { matched: true, kind: pay.plan === 'budget_reset' ? 'budget_reset' : 'subscription', id: pay.id, amount: pay.amount, label: `${pay.userName} (${pay.plan})` };
     }
 
     const nom = (db.nominations || []).find((n) => n.status === 'pending' && n.utr === utr);
@@ -174,16 +186,8 @@ function autoMatchAndApprove(db, { amount, utr, rawText }) {
       recentPay.autoVerified = true;
       recentPay.reviewedAt = new Date().toISOString();
       const target = db.users.find((u) => u.id === recentPay.userId);
-      if (target) {
-        target.isPro = true;
-        if (recentPay.plan === 'pro_plus') {
-          target.isProPlus = true;
-          target.tier = 'pro_plus';
-        } else if (target.tier !== 'pro_plus') {
-          target.tier = 'pro';
-        }
-      }
-      return { matched: true, kind: 'subscription', id: recentPay.id, amount, label: `${recentPay.userName} (${recentPay.plan})` };
+      applyApprovedPayment(target, recentPay);
+      return { matched: true, kind: recentPay.plan === 'budget_reset' ? 'budget_reset' : 'subscription', id: recentPay.id, amount, label: `${recentPay.userName} (${recentPay.plan})` };
     }
 
     const recentNom = (db.nominations || []).find(
@@ -604,16 +608,24 @@ async function handleApi(req, res, pathname) {
     let note = 'BroCheck Pro';
     let localRecord = null;
 
-    if (kind === 'subscription') {
+    if (kind === 'subscription' || kind === 'budget_reset') {
       const plan =
-        body.plan === 'pro_plus' ? 'pro_plus' : body.plan === 'quarterly' ? 'quarterly' : 'monthly';
+        kind === 'budget_reset'
+          ? 'budget_reset'
+          : body.plan === 'pro_plus'
+            ? 'pro_plus'
+            : body.plan === 'quarterly'
+              ? 'quarterly'
+              : 'monthly';
       amount =
-        plan === 'pro_plus'
-          ? db.settings.proPlusPrice || 499
-          : plan === 'quarterly'
-            ? db.settings.proPriceQuarterly
-            : db.settings.proPriceMonthly;
-      note = `BroCheck ${plan}`;
+        plan === 'budget_reset'
+          ? db.settings.budgetResetPrice || 18
+          : plan === 'pro_plus'
+            ? db.settings.proPlusPrice || 499
+            : plan === 'quarterly'
+              ? db.settings.proPriceQuarterly
+              : db.settings.proPriceMonthly;
+      note = plan === 'budget_reset' ? 'BroCheck Reset Used' : `BroCheck ${plan}`;
       localRecord = {
         id: `pay-${Date.now()}`,
         userId: user.id,
@@ -728,15 +740,7 @@ async function handleApi(req, res, pathname) {
         pay.autoVerified = true;
         pay.reviewedAt = new Date().toISOString();
         const target = db.users.find((u) => u.id === pay.userId);
-        if (target) {
-          target.isPro = true;
-          if (pay.plan === 'pro_plus') {
-            target.isProPlus = true;
-            target.tier = 'pro_plus';
-          } else if (target.tier !== 'pro_plus') {
-            target.tier = 'pro';
-          }
-        }
+        applyApprovedPayment(target, pay);
         unlocked = true;
       }
 
@@ -1040,17 +1044,21 @@ async function handleApi(req, res, pathname) {
     const rawUtr = String(body.utr || '').trim();
     const utr = rawUtr.length >= 6 ? rawUtr : `AUTO-${Date.now().toString().slice(-6)}`;
     const plan =
-      body.plan === 'pro_plus'
-        ? 'pro_plus'
-        : body.plan === 'quarterly'
-          ? 'quarterly'
-          : 'monthly';
+      body.plan === 'budget_reset'
+        ? 'budget_reset'
+        : body.plan === 'pro_plus'
+          ? 'pro_plus'
+          : body.plan === 'quarterly'
+            ? 'quarterly'
+            : 'monthly';
     const amount =
-      plan === 'pro_plus'
-        ? db.settings.proPlusPrice || 499
-        : plan === 'quarterly'
-          ? db.settings.proPriceQuarterly
-          : db.settings.proPriceMonthly;
+      plan === 'budget_reset'
+        ? db.settings.budgetResetPrice || 18
+        : plan === 'pro_plus'
+          ? db.settings.proPlusPrice || 499
+          : plan === 'quarterly'
+            ? db.settings.proPriceQuarterly
+            : db.settings.proPriceMonthly;
 
     const payment = {
       id: `pay-${Date.now()}`,
@@ -1078,6 +1086,8 @@ async function handleApi(req, res, pathname) {
       payments: myPayments,
       isPro: user.isPro,
       isProPlus: Boolean(user.isProPlus || user.tier === 'pro_plus'),
+      lastBudgetResetAt: user.lastBudgetResetAt || null,
+      user: sanitizeUser(user),
     });
   }
 
@@ -1526,6 +1536,7 @@ async function handleApi(req, res, pathname) {
     const proPriceQuarterly = Math.max(1, Number(body.proPriceQuarterly) || db.settings.proPriceQuarterly);
     const proPlusPrice = Math.max(1, Number(body.proPlusPrice) || db.settings.proPlusPrice || 499);
     const superVotePrice = Math.max(1, Number(body.superVotePrice) || db.settings.superVotePrice || 10);
+    const budgetResetPrice = Math.max(1, Number(body.budgetResetPrice) || db.settings.budgetResetPrice || 18);
 
     if (!merchantUpiId.includes('@')) {
       return sendJson(res, 400, { error: 'Valid UPI ID daalein (jaise name@okicici ya number@ybl)' });
@@ -1539,6 +1550,7 @@ async function handleApi(req, res, pathname) {
       proPriceQuarterly,
       proPlusPrice,
       superVotePrice,
+      budgetResetPrice,
       mail: body.mail
         ? {
             ...(db.settings?.mail || {}),
@@ -1661,15 +1673,7 @@ async function handleApi(req, res, pathname) {
 
     if (action === 'approved') {
       const targetUser = db.users.find((u) => u.id === payment.userId);
-      if (targetUser) {
-        targetUser.isPro = true;
-        if (payment.plan === 'pro_plus') {
-          targetUser.isProPlus = true;
-          targetUser.tier = 'pro_plus';
-        } else if (targetUser.tier !== 'pro_plus') {
-          targetUser.tier = 'pro';
-        }
-      }
+      applyApprovedPayment(targetUser, payment);
     }
 
     writeDb(db);
