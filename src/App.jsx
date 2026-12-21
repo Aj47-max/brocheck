@@ -56,6 +56,10 @@ export default function App() {
     sponsorBanner: { enabled: false },
   });
 
+  const showToast = useCallback((msg) => {
+    setToast(msg);
+  }, []);
+
   // Persist user data locally & sync to server/account whenever authenticated
   useEffect(() => {
     if (!authUser || hydratedUserRef.current !== authUser.id) return;
@@ -81,10 +85,6 @@ export default function App() {
       showToast('🔄 Total Used ₹0 par Reset ho gaya! Fresh tracking shuru 🚀');
     }
   }, [authUser?.lastBudgetResetAt, authUser, state?.profile?.appliedBudgetResetAt, showToast]);
-
-  const showToast = useCallback((msg) => {
-    setToast(msg);
-  }, []);
 
   useEffect(() => {
     if (!toast) return;
