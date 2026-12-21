@@ -2,10 +2,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+import mysql from 'mysql2/promise';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_PATH = path.join(__dirname, 'db.json');
 const SECRET_PATH = path.join(__dirname, '.secret');
+
+let memoryDb = null;
+let storageMode = 'local-file';
+let pgPool = null;
+let mysqlPool = null;
+let remoteWriteChain = Promise.resolve();
+
+export function getStorageMode() {
+  return storageMode;
+}
 
 const ADMIN_EMAIL = process.env.ADMIN_EMAIL || 'gojiyaarjun47@yahoo.com';
 const DEFAULT_ADMIN_HASH =
@@ -309,16 +321,19 @@ function createInitialDb() {
   };
 }
 
-export function readDb() {
-  if (!fs.existsSync(DB_PATH)) {
-    const initial = createInitialDb();
-    fs.writeFileSync(DB_PATH, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
-  }
-  const db = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+function normalizeLoadedDb(db) {
   let dirty = false;
-
-  if (!db.settings) db.settings = {};
+  if (!db.settings) {
+    db.settings = {};
+    dirty = true;
+  }
+  if (!db.settings.merchantUpiId) {
+    db.settings.merchantUpiId = 'ahirarjun47-8@oksbi';
+    db.settings.merchantName = db.settings.merchantName || 'A. J • BroCheck';
+    db.settings.proPriceMonthly = db.settings.proPriceMonthly || 29;
+    db.settings.proPriceQuarterly = db.settings.proPriceQuarterly || 79;
+    dirty = true;
+  }
   if (!db.settings.autoVerify) {
     db.settings.autoVerify = {
       enabled: true,
@@ -354,6 +369,10 @@ export function readDb() {
   }
   if (!Array.isArray(db.autoVerifyLogs)) {
     db.autoVerifyLogs = [];
+    dirty = true;
+  }
+  if (!Array.isArray(db.payments)) {
+    db.payments = [];
     dirty = true;
   }
   if (!Array.isArray(db.confessions)) {
@@ -408,12 +427,13 @@ export function readDb() {
       tier: 'pro_plus',
       isPro: true,
       isProPlus: true,
+      referralCode: 'BRO-ARJUN',
+      referralCount: 0,
       passwordHash: getInitialAdminHash(),
       createdAt: new Date().toISOString(),
     });
     dirty = true;
   }
-  if (dirty) writeDb(db);
   (db.users || []).forEach((u) => {
     if (!u.referralCode) {
       u.referralCode = generateReferralCode(u.name, u.id);
@@ -421,12 +441,124 @@ export function readDb() {
       dirty = true;
     }
   });
+  return { db, dirty };
+}
+
+export async function initDb() {
+  let loaded = null;
+  const pgUrl = process.env.DATABASE_URL || '';
+  const mysqlUrl = process.env.MYSQL_URL || '';
+  const mysqlHost = process.env.DB_HOST || '';
+
+  if (pgUrl) {
+    try {
+      const useSsl = !/localhost|127\.0\.0\.1/.test(pgUrl);
+      pgPool = new pg.Pool({
+        connectionString: pgUrl,
+        ssl: useSsl ? { rejectUnauthorized: false } : false,
+      });
+      await pgPool.query(
+        'CREATE TABLE IF NOT EXISTS brocheck_store (id TEXT PRIMARY KEY, data JSONB NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW())'
+      );
+      const res = await pgPool.query('SELECT data FROM brocheck_store WHERE id = $1', ['main']);
+      if (res.rows[0]?.data) {
+        loaded = res.rows[0].data;
+      }
+      storageMode = 'postgres';
+    } catch (err) {
+      console.error('Postgres init failed, falling back:', err.message);
+      pgPool = null;
+    }
+  } else if (mysqlUrl || mysqlHost) {
+    try {
+      mysqlPool = mysqlUrl
+        ? mysql.createPool(mysqlUrl)
+        : mysql.createPool({
+            host: mysqlHost,
+            port: Number(process.env.DB_PORT || 4000),
+            user: process.env.DB_USERNAME || process.env.DB_USER,
+            password: process.env.DB_PASSWORD,
+            database: process.env.DB_DATABASE || 'test',
+            ssl: { rejectUnauthorized: true },
+          });
+      await mysqlPool.query(
+        'CREATE TABLE IF NOT EXISTS brocheck_store (id VARCHAR(64) PRIMARY KEY, data LONGTEXT NOT NULL, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP)'
+      );
+      const [rows] = await mysqlPool.query('SELECT data FROM brocheck_store WHERE id = ?', ['main']);
+      if (rows[0]?.data) {
+        loaded = typeof rows[0].data === 'string' ? JSON.parse(rows[0].data) : rows[0].data;
+      }
+      storageMode = 'mysql';
+    } catch (err) {
+      console.error('MySQL/TiDB init failed, falling back:', err.message);
+      mysqlPool = null;
+    }
+  }
+
+  if (!loaded && fs.existsSync(DB_PATH)) {
+    loaded = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+  }
+  if (!loaded) {
+    loaded = createInitialDb();
+  }
+
+  const { db, dirty } = normalizeLoadedDb(loaded);
+  memoryDb = db;
+  if (dirty || storageMode !== 'local-file') {
+    writeDb(db);
+    await remoteWriteChain;
+  }
+  console.log(`BroCheck storage ready: ${storageMode} (${(db.users || []).length} users)`);
+  return memoryDb;
+}
+
+export function readDb() {
+  if (memoryDb) {
+    const { db, dirty } = normalizeLoadedDb(memoryDb);
+    if (dirty) writeDb(db);
+    return db;
+  }
+  let loaded;
+  if (!fs.existsSync(DB_PATH)) {
+    loaded = createInitialDb();
+  } else {
+    loaded = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+  }
+  const { db, dirty } = normalizeLoadedDb(loaded);
+  memoryDb = db;
   if (dirty) writeDb(db);
-  return db;
+  return memoryDb;
 }
 
 export function writeDb(db) {
-  fs.writeFileSync(DB_PATH, JSON.stringify(db, null, 2), 'utf8');
+  memoryDb = db;
+  const serialized = JSON.stringify(db, null, 2);
+  try {
+    fs.writeFileSync(DB_PATH, serialized, 'utf8');
+  } catch {
+    // ignore read-only local fs if cloud storage active
+  }
+  if (pgPool) {
+    const snapshot = JSON.stringify(db);
+    remoteWriteChain = remoteWriteChain
+      .then(() =>
+        pgPool.query(
+          'INSERT INTO brocheck_store (id, data, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (id) DO UPDATE SET data = EXCLUDED.data, updated_at = NOW()',
+          ['main', snapshot]
+        )
+      )
+      .catch((err) => console.error('Postgres write error:', err.message));
+  } else if (mysqlPool) {
+    const snapshot = JSON.stringify(db);
+    remoteWriteChain = remoteWriteChain
+      .then(() =>
+        mysqlPool.query(
+          'INSERT INTO brocheck_store (id, data, updated_at) VALUES (?, ?, NOW()) ON DUPLICATE KEY UPDATE data = VALUES(data), updated_at = NOW()',
+          ['main', snapshot]
+        )
+      )
+      .catch((err) => console.error('MySQL write error:', err.message));
+  }
 }
 
 export function sanitizeUser(user) {

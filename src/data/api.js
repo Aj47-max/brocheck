@@ -1277,7 +1277,11 @@ async function request(path, options = {}) {
   if (token) {
     headers.Authorization = `Bearer ${token}`;
   }
-  const res = await fetch(fullUrl, { ...options, headers });
+  const res = await fetch(fullUrl, {
+    ...options,
+    headers,
+    signal: AbortSignal.timeout ? AbortSignal.timeout(30000) : undefined,
+  });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`);

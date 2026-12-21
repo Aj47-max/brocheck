@@ -4,6 +4,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import {
+  initDb,
+  getStorageMode,
   readDb,
   writeDb,
   hashPassword,
@@ -464,7 +466,12 @@ async function handleApi(req, res, pathname) {
 
   // Health check for Render / Railway / UptimeRobot
   if (req.method === 'GET' && pathname === '/api/health') {
-    return sendJson(res, 200, { ok: true, service: 'brocheck', time: new Date().toISOString() });
+    return sendJson(res, 200, {
+      ok: true,
+      service: 'brocheck',
+      storage: getStorageMode(),
+      time: new Date().toISOString(),
+    });
   }
 
   // Rupeo Auto-Verify Compatible Endpoints (/api/v1/accounts & /api/v1/notify-payment)
@@ -1734,6 +1741,13 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  console.log(`BroCheck server listening on http://${HOST}:${PORT}/`);
-});
+initDb()
+  .then(() => {
+    server.listen(PORT, HOST, () => {
+      console.log(`BroCheck server listening on http://${HOST}:${PORT}/`);
+    });
+  })
+  .catch((err) => {
+    console.error('Failed to initialize BroCheck DB:', err);
+    process.exit(1);
+  });
