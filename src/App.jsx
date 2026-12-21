@@ -35,6 +35,7 @@ const BASE_TABS = [
 export default function App() {
   const [authUser, setAuthUser] = useState(null);
   const [authChecking, setAuthChecking] = useState(() => Boolean(getStoredToken()));
+  const [showLaunchSplash, setShowLaunchSplash] = useState(true);
   const [state, setState] = useState(() => createFreshStudentState());
   const [activeTab, setActiveTab] = useState('home');
   const [showSettings, setShowSettings] = useState(false);
@@ -74,6 +75,11 @@ export default function App() {
     const t = setTimeout(() => setToast(''), 2800);
     return () => clearTimeout(t);
   }, [toast]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setShowLaunchSplash(false), 1850);
+    return () => clearTimeout(t);
+  }, []);
 
   // Load merchant UPI config & restore login session if token exists
   useEffect(() => {
@@ -152,14 +158,23 @@ export default function App() {
     setShowCheckout(true);
   }
 
-  if (authChecking) {
+  if (showLaunchSplash || authChecking) {
     return (
       <div className="app-shell">
         <div className="ambient-glow glow-1" />
         <div className="ambient-glow glow-2" />
         <div className="splash-screen">
-          <BroCheckLogo size={64} showText={true} />
-          <p className="muted-sub">Loading your BroCheck account...</p>
+          <BroCheckLogo
+            size={118}
+            showText={true}
+            animateClap={true}
+            stacked={true}
+            isPro={Boolean(authUser?.isPro)}
+          />
+          <p className="muted-sub splash-tagline">Track Smart • Split Fair • Vote Real</p>
+          <div className="splash-loader-track">
+            <div className="splash-loader-bar" />
+          </div>
         </div>
       </div>
     );

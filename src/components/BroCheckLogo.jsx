@@ -1,14 +1,20 @@
 import React from 'react';
 
-export function BroCheckLogo({ size = 40, showText = true, isPro = false }) {
+export function BroCheckLogo({
+  size = 40,
+  showText = true,
+  isPro = false,
+  animateClap = false,
+  stacked = false,
+}) {
   return (
-    <div className="bc-logo-wrap">
+    <div className={`bc-logo-wrap ${stacked ? 'stacked' : ''} ${animateClap ? 'is-animating' : ''}`}>
       <svg
         width={size}
         height={size}
         viewBox="0 0 512 512"
         fill="none"
-        className="bc-logo-svg"
+        className={`bc-logo-svg ${animateClap ? 'bc-logo-pulse' : ''}`}
         aria-label="BroCheck Two Friends Clapping Logo"
       >
         <defs>
@@ -55,49 +61,55 @@ export function BroCheckLogo({ size = 40, showText = true, isPro = false }) {
         <rect x="20" y="20" width="472" height="472" rx="112" stroke="url(#bcRim)" strokeWidth="6" />
 
         {/* Clap Impact Rays */}
-        <g stroke="url(#bcSpark)" strokeWidth="14" strokeLinecap="round">
-          <path d="M256 84V118" />
-          <path d="M202 102L222 128" />
-          <path d="M310 102L290 128" />
+        <g className={animateClap ? 'bc-clap-sparks' : ''}>
+          <g stroke="url(#bcSpark)" strokeWidth="14" strokeLinecap="round">
+            <path d="M256 84V118" />
+            <path d="M202 102L222 128" />
+            <path d="M310 102L290 128" />
+          </g>
+          <circle cx="256" cy="176" r="28" fill="#FEF08A" fillOpacity="0.32" />
+          <path d="M256 146V198" stroke="#FFFFFF" strokeWidth="5" strokeLinecap="round" strokeOpacity="0.9" />
         </g>
-        <circle cx="256" cy="176" r="26" fill="#FEF08A" fillOpacity="0.24" />
 
         {/* Left Friend */}
-        <circle cx="154" cy="202" r="35" fill="url(#bcBroLeft)" />
-        <path
-          d="M96 368C96 300 130 256 178 256C202 256 218 272 214 300L202 372C200 384 190 392 178 392H118C105 392 96 382 96 368Z"
-          fill="url(#bcBroLeft)"
-        />
-        <path
-          d="M186 276C212 246 230 216 244 180"
-          stroke="url(#bcBroLeft)"
-          strokeWidth="34"
-          strokeLinecap="round"
-        />
-        <rect x="234" y="148" width="22" height="48" rx="11" transform="rotate(14 245 172)" fill="#D9FF5B" />
+        <g className={animateClap ? 'bc-clap-left' : ''}>
+          <circle cx="154" cy="202" r="35" fill="url(#bcBroLeft)" />
+          <path
+            d="M96 368C96 300 130 256 178 256C202 256 218 272 214 300L202 372C200 384 190 392 178 392H118C105 392 96 382 96 368Z"
+            fill="url(#bcBroLeft)"
+          />
+          <path
+            d="M186 276C212 246 230 216 244 180"
+            stroke="url(#bcBroLeft)"
+            strokeWidth="34"
+            strokeLinecap="round"
+          />
+          <rect x="234" y="148" width="22" height="48" rx="11" transform="rotate(14 245 172)" fill="#D9FF5B" />
+        </g>
 
         {/* Right Friend */}
-        <circle cx="358" cy="202" r="35" fill="url(#bcBroRight)" />
-        <path
-          d="M416 368C416 300 382 256 334 256C310 256 294 272 298 300L310 372C312 384 322 392 334 392H394C407 392 416 382 416 368Z"
-          fill="url(#bcBroRight)"
-        />
-        <path
-          d="M326 276C300 246 282 216 268 180"
-          stroke="url(#bcBroRight)"
-          strokeWidth="34"
-          strokeLinecap="round"
-        />
-        <rect x="256" y="148" width="22" height="48" rx="11" transform="rotate(-14 267 172)" fill="#E9D5FF" />
+        <g className={animateClap ? 'bc-clap-right' : ''}>
+          <circle cx="358" cy="202" r="35" fill="url(#bcBroRight)" />
+          <path
+            d="M416 368C416 300 382 256 334 256C310 256 294 272 298 300L310 372C312 384 322 392 334 392H394C407 392 416 382 416 368Z"
+            fill="url(#bcBroRight)"
+          />
+          <path
+            d="M326 276C300 246 282 216 268 180"
+            stroke="url(#bcBroRight)"
+            strokeWidth="34"
+            strokeLinecap="round"
+          />
+          <rect x="256" y="148" width="22" height="48" rx="11" transform="rotate(-14 267 172)" fill="#E9D5FF" />
+        </g>
 
-        {/* Clap Flash & Unity Arc */}
-        <path d="M256 146V198" stroke="#FFFFFF" strokeWidth="5" strokeLinecap="round" strokeOpacity="0.9" />
+        {/* Unity Arc */}
         <path d="M148 416C205 446 307 446 364 416" stroke="url(#bcRim)" strokeWidth="12" strokeLinecap="round" />
       </svg>
 
       {showText && (
         <div className="bc-wordmark">
-          <span className="bc-brand-text">
+          <span className={`bc-brand-text ${animateClap ? 'bc-brand-blink' : ''}`}>
             Bro<span className="bc-brand-accent">Check</span>
           </span>
           {isPro && <span className="bc-pro-pill">PRO</span>}

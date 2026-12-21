@@ -91,9 +91,85 @@ select {
   gap: 10px;
 }
 
+.bc-logo-wrap.stacked {
+  flex-direction: column;
+  gap: 16px;
+  text-align: center;
+}
+
+.bc-logo-wrap.stacked .bc-brand-text {
+  font-size: 2.15rem;
+  letter-spacing: -0.04em;
+}
+
 .bc-logo-svg {
   border-radius: 12px;
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.bc-logo-wrap.stacked .bc-logo-svg {
+  border-radius: 28px;
+  box-shadow: 0 18px 46px rgba(200, 255, 61, 0.16), 0 10px 28px rgba(139, 92, 246, 0.25);
+}
+
+.bc-logo-pulse {
+  animation: bcLogoBounce 0.72s ease-in-out infinite;
+}
+
+.bc-clap-left {
+  transform-box: fill-box;
+  transform-origin: 85% 45%;
+  animation: bcClapLeft 0.72s ease-in-out infinite;
+}
+
+.bc-clap-right {
+  transform-box: fill-box;
+  transform-origin: 15% 45%;
+  animation: bcClapRight 0.72s ease-in-out infinite;
+}
+
+.bc-clap-sparks {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: bcClapSparks 0.72s ease-in-out infinite;
+}
+
+.bc-brand-blink {
+  animation: bcBrandBlink 0.72s ease-in-out infinite;
+}
+
+@keyframes bcLogoBounce {
+  0%, 100% { transform: scale(1); }
+  45% { transform: scale(1.06); }
+}
+
+@keyframes bcClapLeft {
+  0%, 100% { transform: translateX(-10px) rotate(-6deg); }
+  42%, 52% { transform: translateX(7px) rotate(5deg); }
+}
+
+@keyframes bcClapRight {
+  0%, 100% { transform: translateX(10px) rotate(6deg); }
+  42%, 52% { transform: translateX(-7px) rotate(-5deg); }
+}
+
+@keyframes bcClapSparks {
+  0%, 25% { opacity: 0.25; transform: scale(0.72); }
+  48% { opacity: 1; transform: scale(1.25); }
+  100% { opacity: 0.35; transform: scale(0.85); }
+}
+
+@keyframes bcBrandBlink {
+  0%, 100% {
+    opacity: 0.38;
+    text-shadow: 0 0 6px rgba(200, 255, 61, 0.2);
+    transform: scale(0.98);
+  }
+  48% {
+    opacity: 1;
+    text-shadow: 0 0 22px rgba(200, 255, 61, 0.7), 0 0 38px rgba(139, 92, 246, 0.5);
+    transform: scale(1.04);
+  }
 }
 
 .bc-wordmark {
@@ -1715,6 +1791,36 @@ select {
   justify-content: center;
   gap: 14px;
   padding: 24px;
+}
+
+.splash-tagline {
+  margin-top: 2px;
+  font-size: 0.84rem;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.splash-loader-track {
+  width: 148px;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+  margin-top: 4px;
+}
+
+.splash-loader-bar {
+  width: 100%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--lime), var(--emerald), var(--violet));
+  transform-origin: left center;
+  animation: bcSplashProgress 1.85s ease-out forwards;
+}
+
+@keyframes bcSplashProgress {
+  0% { transform: scaleX(0.05); }
+  100% { transform: scaleX(1); }
 }
 
 .auth-gate-screen {
