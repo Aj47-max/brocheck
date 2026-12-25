@@ -272,6 +272,14 @@ function createInitialDb() {
         apiKey: '',
         apiSecret: '',
       },
+      telegram: {
+        enabled: false,
+        botToken: '',
+        chatIds: '',
+        notifyPayments: true,
+        notifySignups: true,
+        notifyElections: true,
+      },
       sponsorBanner: {
         enabled: false,
         tag: 'CAMPUS SPONSOR',
@@ -349,6 +357,17 @@ function normalizeLoadedDb(db) {
       baseUrl: 'https://rupeo.onrender.com',
       apiKey: '',
       apiSecret: '',
+    };
+    dirty = true;
+  }
+  if (!db.settings.telegram) {
+    db.settings.telegram = {
+      enabled: false,
+      botToken: '',
+      chatIds: '',
+      notifyPayments: true,
+      notifySignups: true,
+      notifyElections: true,
     };
     dirty = true;
   }

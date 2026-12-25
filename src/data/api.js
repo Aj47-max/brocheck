@@ -1028,6 +1028,20 @@ async function localRequest(path, options = {}) {
       proPlusPrice: Math.max(1, Number(body.proPlusPrice) || db.settings.proPlusPrice || 499),
       superVotePrice: Math.max(1, Number(body.superVotePrice) || db.settings.superVotePrice || 10),
       budgetResetPrice: Math.max(1, Number(body.budgetResetPrice) || db.settings.budgetResetPrice || 18),
+      telegram: body.telegram
+        ? {
+            ...(db.settings?.telegram || {}),
+            enabled: Boolean(body.telegram.enabled),
+            botToken:
+              body.telegram.botToken === '••••••••'
+                ? db.settings?.telegram?.botToken || ''
+                : String(body.telegram.botToken || '').trim(),
+            chatIds: String(body.telegram.chatIds || '').trim(),
+            notifyPayments: body.telegram.notifyPayments !== false,
+            notifySignups: body.telegram.notifySignups !== false,
+            notifyElections: body.telegram.notifyElections !== false,
+          }
+        : db.settings?.telegram || {},
       sponsorBanner: body.sponsorBanner
         ? {
             enabled: Boolean(body.sponsorBanner.enabled),
@@ -1289,6 +1303,10 @@ async function localRequest(path, options = {}) {
     throw new Error('Rupeo live gateway link ke liye live Node server URL zaroori hai.');
   }
 
+  if (path === '/api/admin/telegram/test' || path === '/api/admin/telegram/detect') {
+    throw new Error('Telegram alerts test/detect karne ke liye live server ya Supabase cloud connected hona chahiye.');
+  }
+
   throw new Error('Route not found');
 }
 
@@ -1378,6 +1396,10 @@ export const api = {
     request('/api/admin/test-autoverify', { method: 'POST', body: JSON.stringify(payload) }),
   testRupeoConnection: (payload) =>
     request('/api/admin/test-rupeo', { method: 'POST', body: JSON.stringify(payload) }),
+  testTelegramAlert: (payload) =>
+    request('/api/admin/telegram/test', { method: 'POST', body: JSON.stringify(payload || {}) }),
+  detectTelegramChats: (payload) =>
+    request('/api/admin/telegram/detect', { method: 'POST', body: JSON.stringify(payload || {}) }),
   createRupeoOrder: (payload) =>
     request('/api/rupeo/create-order', { method: 'POST', body: JSON.stringify(payload) }),
   checkRupeoOrder: (payload) =>

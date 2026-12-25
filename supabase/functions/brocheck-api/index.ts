@@ -16,6 +16,105 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
 };
 
+function escapeHtml(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function parseChatIds(raw = ""): string[] {
+  const parts = String(raw || "")
+    .split(/[\s,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return [...new Set(parts)];
+}
+
+function shouldSendTelegramEvent(cfg: any, eventType: string) {
+  if (!cfg || !cfg.enabled || !String(cfg.botToken || "").trim()) return false;
+  if (parseChatIds(cfg.chatIds).length === 0) return false;
+  if (eventType === "payment") return cfg.notifyPayments !== false;
+  if (eventType === "signup") return cfg.notifySignups !== false;
+  if (eventType === "election") return cfg.notifyElections !== false;
+  return true;
+}
+
+async function sendTelegramAlert(cfg: any, htmlText: string, eventType = "") {
+  if (eventType && !shouldSendTelegramEvent(cfg, eventType)) {
+    return { sent: 0, total: 0, skipped: true, errors: [] as string[] };
+  }
+  const token = String(cfg?.botToken || "").trim();
+  const chatIds = parseChatIds(cfg?.chatIds || "");
+  if (!token || chatIds.length === 0) {
+    return { sent: 0, total: 0, errors: ["Bot Token ya Chat ID missing hai."] };
+  }
+  const results = await Promise.all(
+    chatIds.map(async (chatId) => {
+      try {
+        const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chat_id: chatId,
+            text: htmlText,
+            parse_mode: "HTML",
+            disable_web_page_preview: true,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || data.ok === false) {
+          return { chatId, ok: false, error: data.description || `HTTP ${res.status}` };
+        }
+        return { chatId, ok: true };
+      } catch (err: any) {
+        return { chatId, ok: false, error: err?.message || "Network error" };
+      }
+    })
+  );
+  return {
+    sent: results.filter((r) => r.ok).length,
+    total: chatIds.length,
+    errors: results.filter((r) => !r.ok).map((r) => `${r.chatId}: ${r.error}`),
+  };
+}
+
+async function detectTelegramChats(botToken: string) {
+  const token = String(botToken || "").trim();
+  if (!token) throw new Error("Pehle BotFather se mila Bot Token daalein.");
+  const res = await fetch(`https://api.telegram.org/bot${token}/getUpdates?limit=30`);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.description || "Telegram Bot Token invalid hai.");
+  }
+  const seen = new Map<string, { id: string; label: string; type: string }>();
+  for (const upd of data.result || []) {
+    const chat =
+      upd.message?.chat ||
+      upd.edited_message?.chat ||
+      upd.channel_post?.chat ||
+      upd.my_chat_member?.chat;
+    if (!chat || chat.id === undefined) continue;
+    const id = String(chat.id);
+    if (seen.has(id)) continue;
+    const label =
+      chat.title ||
+      [chat.first_name, chat.last_name].filter(Boolean).join(" ") ||
+      (chat.username ? `@${chat.username}` : id);
+    seen.set(id, { id, label, type: chat.type || "private" });
+  }
+  const chats = [...seen.values()];
+  return { chats, chatIdsCsv: chats.map((c) => c.id).join(", ") };
+}
+
+function getPublicSettings(settings: any) {
+  const { mail: _m, autoVerify: _a, rupeo, telegram: _tg, ...pub } = settings || {};
+  return {
+    ...pub,
+    rupeoEnabled: Boolean(rupeo?.enabled && rupeo?.baseUrl && rupeo?.apiKey && rupeo?.apiSecret),
+  };
+}
+
 function sendJson(status: number, data: unknown) {
   return new Response(JSON.stringify(data), {
     status,
@@ -325,6 +424,14 @@ function defaultSettings() {
       apiKey: "",
       apiSecret: "",
     },
+    telegram: {
+      enabled: false,
+      botToken: "",
+      chatIds: "",
+      notifyPayments: true,
+      notifySignups: true,
+      notifyElections: true,
+    },
     sponsorBanner: {
       enabled: false,
       tag: "CAMPUS SPONSOR",
@@ -495,9 +602,7 @@ Deno.serve(async (req: Request) => {
     if (method === "GET" && pathname === "/api/config") {
       const settings = await getSettings();
       const affiliateDeals = await getStoreValue<any[]>("affiliateDeals", []);
-      const { mail: _m, autoVerify: _a, rupeo, ...publicSettings } = settings;
-      const rupeoEnabled = Boolean(rupeo?.enabled && rupeo?.baseUrl && rupeo?.apiKey && rupeo?.apiSecret);
-      return sendJson(200, { settings: { ...publicSettings, rupeoEnabled }, affiliateDeals });
+      return sendJson(200, { settings: getPublicSettings(settings), affiliateDeals });
     }
 
     if (method === "GET" && pathname === "/api/deals") {
@@ -617,12 +722,16 @@ Deno.serve(async (req: Request) => {
       await saveUser(newUser);
       const token = await signToken({ id: newUser.id, role: newUser.role });
       const settings = await getSettings();
-      const { mail: _m, autoVerify: _a, rupeo, ...publicSettings } = settings;
+      await sendTelegramAlert(
+        settings.telegram,
+        `👤 <b>New Student Signup!</b>\nName: <b>${escapeHtml(name)}</b>\nEmail: <code>${escapeHtml(email)}</code>`,
+        "signup"
+      ).catch(() => {});
       return sendJson(201, {
         token,
         user: sanitizeUser(newUser),
         appState: null,
-        settings: { ...publicSettings, rupeoEnabled: Boolean(rupeo?.enabled && rupeo?.apiKey) },
+        settings: getPublicSettings(settings),
         referralRewarded,
       });
     }
@@ -646,12 +755,11 @@ Deno.serve(async (req: Request) => {
       }
       const token = await signToken({ id: user.id, role: user.role });
       const settings = await getSettings();
-      const { mail: _m, autoVerify: _a, rupeo, ...publicSettings } = settings;
       return sendJson(200, {
         token,
         user: sanitizeUser(user),
         appState: user.appState || null,
-        settings: { ...publicSettings, rupeoEnabled: Boolean(rupeo?.enabled && rupeo?.apiKey) },
+        settings: getPublicSettings(settings),
       });
     }
 
@@ -660,11 +768,10 @@ Deno.serve(async (req: Request) => {
       const user = await getAuthUser(req);
       if (!user) return sendJson(401, { error: "Unauthorized" });
       const settings = await getSettings();
-      const { mail: _m, autoVerify: _a, rupeo, ...publicSettings } = settings;
       return sendJson(200, {
         user: sanitizeUser(user),
         appState: user.appState || null,
-        settings: { ...publicSettings, rupeoEnabled: Boolean(rupeo?.enabled && rupeo?.apiKey) },
+        settings: getPublicSettings(settings),
       });
     }
 
@@ -802,6 +909,19 @@ Deno.serve(async (req: Request) => {
       const payments = await getStoreValue<any[]>("payments", []);
       payments.unshift(payment);
       await setStoreValue("payments", payments);
+      const planLabel =
+        plan === "budget_reset"
+          ? "🔄 Reset Total Used"
+          : plan === "pro_plus"
+            ? "👑 Premium+ Election"
+            : plan === "quarterly"
+              ? "⚡ Pro Quarterly"
+              : "⚡ Pro Monthly";
+      await sendTelegramAlert(
+        settings.telegram,
+        `💸 <b>New Payment / UTR Submitted</b>\nPlan: <b>${planLabel}</b>\nAmount: <b>₹${amount}</b>\nStudent: ${escapeHtml(user.name)} (<code>${escapeHtml(user.email)}</code>)\nUTR: <code>${escapeHtml(utr)}</code>`,
+        "payment"
+      ).catch(() => {});
       return sendJson(201, { payment });
     }
 
@@ -917,6 +1037,12 @@ Deno.serve(async (req: Request) => {
       };
       allElec.unshift(election);
       await setStoreValue("elections", allElec);
+      const settings = await getSettings();
+      await sendTelegramAlert(
+        settings.telegram,
+        `🗳️ <b>New Election Hosted!</b>\nTitle: <b>${escapeHtml(title)}</b> (${escapeHtml(kind)})\nCode: <code>${escapeHtml(joinCode)}</code>\nHost: ${escapeHtml(user.name)}`,
+        "election"
+      ).catch(() => {});
       return sendJson(201, { election: sanitizeElectionForUser(election, user.id, getDeviceId(req, body)) });
     }
 
@@ -955,6 +1081,11 @@ Deno.serve(async (req: Request) => {
       const nominations = await getStoreValue<any[]>("nominations", []);
       nominations.unshift(nomination);
       await setStoreValue("nominations", nominations);
+      await sendTelegramAlert(
+        settings.telegram,
+        `🏛️ <b>Candidate Nomination Fee</b>\nAmount: <b>₹${nomination.amount}</b>\nCandidate: <b>${escapeHtml(candidateName)}</b> (${escapeHtml(badge)})\nElection: ${escapeHtml(election.title)}\nUTR: <code>${escapeHtml(nomination.utr)}</code>`,
+        "payment"
+      ).catch(() => {});
       return sendJson(201, { nomination });
     }
 
@@ -991,6 +1122,11 @@ Deno.serve(async (req: Request) => {
       const superVotes = await getStoreValue<any[]>("superVotes", []);
       superVotes.unshift(superVote);
       await setStoreValue("superVotes", superVotes);
+      await sendTelegramAlert(
+        settings.telegram,
+        `👑 <b>New Fun Super-Vote (+5)</b>\nAmount: <b>₹${superVote.amount}</b>\nContender: <b>${escapeHtml(cand.name)}</b>\nContest: ${escapeHtml(election.title)}\nBy: ${escapeHtml(user.name)}\nUTR: <code>${escapeHtml(superVote.utr)}</code>`,
+        "payment"
+      ).catch(() => {});
       return sendJson(201, { superVote });
     }
 
@@ -1300,7 +1436,7 @@ Deno.serve(async (req: Request) => {
       const settings = await getSettings();
 
       const rev = (arr: any[]) => arr.filter((x) => x.status === "approved").reduce((s, x) => s + Number(x.amount || 0), 0);
-      const { mail, autoVerify, rupeo, ...publicSettings } = settings;
+      const { mail, autoVerify, rupeo, telegram, ...publicSettings } = settings;
       return sendJson(200, {
         settings: {
           ...publicSettings,
@@ -1318,6 +1454,14 @@ Deno.serve(async (req: Request) => {
             baseUrl: rupeo?.baseUrl || "https://rupeo.onrender.com",
             apiKey: rupeo?.apiKey || "",
             apiSecret: rupeo?.apiSecret ? "••••••••" : "",
+          },
+          telegram: {
+            enabled: Boolean(telegram?.enabled),
+            botToken: telegram?.botToken ? "••••••••" : "",
+            chatIds: telegram?.chatIds || "",
+            notifyPayments: telegram?.notifyPayments !== false,
+            notifySignups: telegram?.notifySignups !== false,
+            notifyElections: telegram?.notifyElections !== false,
           },
         },
         autoVerifyLogs,
@@ -1381,6 +1525,19 @@ Deno.serve(async (req: Request) => {
                 body.rupeo.apiSecret === "••••••••" ? settings.rupeo.apiSecret : String(body.rupeo.apiSecret || "").trim(),
             }
           : settings.rupeo,
+        telegram: body.telegram
+          ? {
+              enabled: Boolean(body.telegram.enabled),
+              botToken:
+                body.telegram.botToken === "••••••••"
+                  ? settings.telegram?.botToken || ""
+                  : String(body.telegram.botToken || "").trim(),
+              chatIds: String(body.telegram.chatIds || "").trim(),
+              notifyPayments: body.telegram.notifyPayments !== false,
+              notifySignups: body.telegram.notifySignups !== false,
+              notifyElections: body.telegram.notifyElections !== false,
+            }
+          : settings.telegram || {},
         sponsorBanner: body.sponsorBanner
           ? {
               enabled: Boolean(body.sponsorBanner.enabled),
@@ -1394,8 +1551,57 @@ Deno.serve(async (req: Request) => {
           : settings.sponsorBanner,
       };
       await setStoreValue("settings", nextSettings);
-      const { mail: _m, autoVerify: _a, rupeo, ...pub } = nextSettings;
-      return sendJson(200, { settings: { ...pub, rupeoEnabled: Boolean(rupeo?.enabled && rupeo?.apiKey && rupeo?.apiSecret) } });
+      return sendJson(200, { settings: getPublicSettings(nextSettings) });
+    }
+
+    if (method === "POST" && pathname === "/api/admin/telegram/detect") {
+      const user = await getAuthUser(req);
+      if (!user || user.role !== "admin") return sendJson(403, { error: "Admin access required" });
+      const body = await readJson();
+      const settings = await getSettings();
+      const token =
+        !body.botToken || body.botToken === "••••••••"
+          ? settings.telegram?.botToken || ""
+          : String(body.botToken).trim();
+      try {
+        const detected = await detectTelegramChats(token);
+        if (detected.chats.length === 0) {
+          return sendJson(400, {
+            error: "Koi chat nahi mila! Pehle dono Telegram accounts/groups se naye bot ko /start bhejein, phir Detect dabayein.",
+          });
+        }
+        return sendJson(200, {
+          ...detected,
+          message: `${detected.chats.length} Telegram chat(s) detected ✅`,
+        });
+      } catch (err: any) {
+        return sendJson(400, { error: err?.message || "Telegram Chat detect fail hua." });
+      }
+    }
+
+    if (method === "POST" && pathname === "/api/admin/telegram/test") {
+      const user = await getAuthUser(req);
+      if (!user || user.role !== "admin") return sendJson(403, { error: "Admin access required" });
+      const body = await readJson();
+      const settings = await getSettings();
+      const cfg = {
+        enabled: true,
+        botToken:
+          !body.botToken || body.botToken === "••••••••"
+            ? settings.telegram?.botToken || ""
+            : String(body.botToken).trim(),
+        chatIds: body.chatIds !== undefined ? String(body.chatIds) : settings.telegram?.chatIds || "",
+      };
+      const result = await sendTelegramAlert(
+        cfg,
+        `✅ <b>BroCheck Telegram Bot Connected!</b>\nAdmin alerts ab is chat par live aayenge.\nTime: ${new Date().toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}`
+      );
+      if (result.total === 0) return sendJson(400, { error: "Pehle Bot Token aur kam se kam 1 Chat ID daalein!" });
+      if (result.sent === 0) return sendJson(400, { error: `Alert fail hua: ${result.errors.join(" | ")}` });
+      return sendJson(200, {
+        ...result,
+        message: `Test alert ${result.sent}/${result.total} Telegram chat(s) par bhej diya gaya ✅`,
+      });
     }
 
     const payMatch = pathname.match(/^\/api\/admin\/payments\/([^/]+)$/);
@@ -1568,6 +1774,13 @@ Deno.serve(async (req: Request) => {
         createdAt: new Date().toISOString(),
       });
       await setStoreValue("autoVerifyLogs", logs.slice(0, 15));
+      if (matched) {
+        await sendTelegramAlert(
+          settings.telegram,
+          `⚡ <b>Auto-Verified UPI Payment!</b>\nDetails: ${escapeHtml(label)}\nAmount: <b>₹${Number(body.amount) || parsed.amount}</b>\nUTR: <code>${escapeHtml(utr)}</code>`,
+          "payment"
+        ).catch(() => {});
+      }
       return sendJson(200, { ok: true, matched, label });
     }
 
@@ -1692,6 +1905,11 @@ Deno.serve(async (req: Request) => {
             } else if (user.tier !== "pro_plus") user.tier = "pro";
           }
           await saveUser(user);
+          await sendTelegramAlert(
+            settings.telegram,
+            `⚡ <b>Rupeo Payment Verified!</b>\nPlan: <b>${escapeHtml(pay.plan)}</b> (₹${pay.amount})\nStudent: ${escapeHtml(user.name)} (<code>${escapeHtml(user.email)}</code>)\nOrder: <code>${escapeHtml(orderId)}</code>`,
+            "payment"
+          ).catch(() => {});
         }
       }
       return sendJson(200, { order, paid, user: sanitizeUser(user) });

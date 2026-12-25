@@ -14,6 +14,8 @@ import {
   Trash2,
   Plus,
   ExternalLink,
+  Bell,
+  Send,
 } from 'lucide-react';
 import { api } from '../data/api';
 import { formatINR } from '../data/storage';
@@ -38,6 +40,13 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
   const [rupeoBaseUrl, setRupeoBaseUrl] = useState('https://rupeo.onrender.com');
   const [rupeoApiKey, setRupeoApiKey] = useState('');
   const [rupeoApiSecret, setRupeoApiSecret] = useState('');
+  const [telegramEnabled, setTelegramEnabled] = useState(false);
+  const [telegramBotToken, setTelegramBotToken] = useState('');
+  const [telegramChatIds, setTelegramChatIds] = useState('');
+  const [telegramNotifyPayments, setTelegramNotifyPayments] = useState(true);
+  const [telegramNotifySignups, setTelegramNotifySignups] = useState(true);
+  const [telegramNotifyElections, setTelegramNotifyElections] = useState(true);
+  const [detectedChats, setDetectedChats] = useState([]);
   const [sponsorEnabled, setSponsorEnabled] = useState(false);
   const [sponsorTag, setSponsorTag] = useState('CAMPUS SPONSOR');
   const [sponsorTitle, setSponsorTitle] = useState('');
@@ -74,6 +83,12 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
       setRupeoBaseUrl(data.settings.rupeo?.baseUrl || 'https://rupeo.onrender.com');
       setRupeoApiKey(data.settings.rupeo?.apiKey || '');
       setRupeoApiSecret(data.settings.rupeo?.apiSecret || '');
+      setTelegramEnabled(Boolean(data.settings.telegram?.enabled));
+      setTelegramBotToken(data.settings.telegram?.botToken || '');
+      setTelegramChatIds(data.settings.telegram?.chatIds || '');
+      setTelegramNotifyPayments(data.settings.telegram?.notifyPayments !== false);
+      setTelegramNotifySignups(data.settings.telegram?.notifySignups !== false);
+      setTelegramNotifyElections(data.settings.telegram?.notifyElections !== false);
       setSponsorEnabled(Boolean(data.settings.sponsorBanner?.enabled));
       setSponsorTag(data.settings.sponsorBanner?.tag || 'CAMPUS SPONSOR');
       setSponsorTitle(data.settings.sponsorBanner?.title || '');
@@ -117,6 +132,14 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
           baseUrl: rupeoBaseUrl,
           apiKey: rupeoApiKey,
           apiSecret: rupeoApiSecret,
+        },
+        telegram: {
+          enabled: telegramEnabled,
+          botToken: telegramBotToken,
+          chatIds: telegramChatIds,
+          notifyPayments: telegramNotifyPayments,
+          notifySignups: telegramNotifySignups,
+          notifyElections: telegramNotifyElections,
         },
         sponsorBanner: {
           enabled: sponsorEnabled,
@@ -198,6 +221,36 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
         baseUrl: rupeoBaseUrl,
         apiKey: rupeoApiKey,
         apiSecret: rupeoApiSecret,
+      });
+      showToast(res.message);
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleDetectTelegram() {
+    try {
+      const res = await api.detectTelegramChats({ botToken: telegramBotToken });
+      setDetectedChats(res.chats || []);
+      if (res.chatIdsCsv) {
+        const existing = telegramChatIds
+          .split(/[\s,;]+/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+        const merged = [...new Set([...existing, ...(res.chats || []).map((c) => c.id)])].join(', ');
+        setTelegramChatIds(merged);
+      }
+      showToast(res.message || 'Chats detected ✅');
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
+  async function handleTestTelegram() {
+    try {
+      const res = await api.testTelegramAlert({
+        botToken: telegramBotToken,
+        chatIds: telegramChatIds,
       });
       showToast(res.message);
     } catch (err) {
@@ -521,6 +574,122 @@ export function AdminTab({ onSettingsUpdated, onDealsUpdated, showToast }) {
               Save Link
             </button>
           </div>
+        </div>
+      </section>
+
+      {/* Telegram Bot Alerts (Supports 1, 2 or more Chat IDs) */}
+      <section className="admin-panel-card">
+        <div className="section-head">
+          <h3>
+            <Bell size={16} className="lime-icon" /> Telegram Bot Alerts (2+ Chats Supported)
+          </h3>
+          <span className={`pay-status ${telegramEnabled ? 'approved' : 'pending'}`}>
+            {telegramEnabled ? 'ACTIVE' : 'OFF'}
+          </span>
+        </div>
+        <p className="muted-sub">
+          Naye BroCheck Telegram bot par har payment, ₹18 reset, signup aur election ka instant alert paayein — comma lagakar <b>2 ya zyada Chat IDs</b> ek saath daal sakte hain!
+        </p>
+
+        <details className="mail-details-box" style={{ marginTop: 8 }}>
+          <summary>🤖 Naya Bot Kaise Banayein? (30-Second @BotFather Guide)</summary>
+          <div className="muted-sub" style={{ marginTop: 8, lineHeight: 1.55 }}>
+            1. Telegram par <b>@BotFather</b> kholein → <code>/newbot</code> bhejein.<br />
+            2. Bot Name daalein (e.g. <code>BroCheck Alerts</code>) aur username daalein (<code>BroCheckAlertsBot</code>).<br />
+            3. Mila hua <b>Bot Token</b> niche paste karein.<br />
+            4. Jin <b>2 accounts ya groups</b> par alert chahiye, un dono se naye bot ko <code>/start</code> bhejein aur <b>Detect Chat IDs</b> dabayein!
+          </div>
+        </details>
+
+        <div className="stack-form" style={{ marginTop: 10 }}>
+          <label className="roll-toggle-row">
+            <input
+              type="checkbox"
+              checked={telegramEnabled}
+              onChange={(e) => setTelegramEnabled(e.target.checked)}
+            />
+            <span>Enable Telegram Bot Notifications</span>
+          </label>
+          <label>
+            <span>New Bot Token (@BotFather)</span>
+            <input
+              type="password"
+              value={telegramBotToken}
+              onChange={(e) => setTelegramBotToken(e.target.value)}
+              placeholder="1234567890:AAHxxxxxxxxxxxxxxxxxxxx"
+            />
+          </label>
+          <label>
+            <span>Telegram Chat IDs (Comma-separated — e.g. 2 accounts/groups)</span>
+            <input
+              type="text"
+              value={telegramChatIds}
+              onChange={(e) => setTelegramChatIds(e.target.value)}
+              placeholder="123456789, 987654321"
+            />
+          </label>
+
+          {detectedChats.length > 0 && (
+            <div className="emoji-picker" style={{ marginTop: 2 }}>
+              {detectedChats.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className="emoji-opt"
+                  onClick={() => {
+                    const list = telegramChatIds
+                      .split(/[\s,;]+/)
+                      .map((s) => s.trim())
+                      .filter(Boolean);
+                    if (!list.includes(c.id)) {
+                      setTelegramChatIds([...list, c.id].join(', '));
+                    }
+                  }}
+                >
+                  {c.label} ({c.id})
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6, margin: '4px 0' }}>
+            <label className="check-row" style={{ margin: 0 }}>
+              <input
+                type="checkbox"
+                checked={telegramNotifyPayments}
+                onChange={(e) => setTelegramNotifyPayments(e.target.checked)}
+              />
+              <span>💸 Payments, ₹18 Reset, Nominations &amp; Super Votes</span>
+            </label>
+            <label className="check-row" style={{ margin: 0 }}>
+              <input
+                type="checkbox"
+                checked={telegramNotifySignups}
+                onChange={(e) => setTelegramNotifySignups(e.target.checked)}
+              />
+              <span>👤 New Student Signups</span>
+            </label>
+            <label className="check-row" style={{ margin: 0 }}>
+              <input
+                type="checkbox"
+                checked={telegramNotifyElections}
+                onChange={(e) => setTelegramNotifyElections(e.target.checked)}
+              />
+              <span>🗳️ New Elections Hosted</span>
+            </label>
+          </div>
+
+          <div className="two-col-inputs">
+            <button type="button" className="secondary-cta" onClick={handleDetectTelegram}>
+              Detect Chat IDs
+            </button>
+            <button type="button" className="secondary-cta" onClick={handleTestTelegram}>
+              <Send size={14} /> Test Alert
+            </button>
+          </div>
+          <button type="button" className="primary-cta" onClick={handleSaveUpi} disabled={saving}>
+            <Save size={15} /> {saving ? 'Saving...' : 'Save Telegram Settings'}
+          </button>
         </div>
       </section>
 
