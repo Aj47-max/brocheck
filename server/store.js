@@ -6,8 +6,8 @@ import pg from 'pg';
 import mysql from 'mysql2/promise';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DB_PATH = path.join(__dirname, 'db.json');
-const SECRET_PATH = path.join(__dirname, '.secret');
+const DB_PATH = process.env.BROCHECK_DB_PATH || path.join(__dirname, 'db.json');
+const SECRET_PATH = process.env.BROCHECK_SECRET_PATH || path.join(__dirname, '.secret');
 
 let memoryDb = null;
 let storageMode = 'local-file';
@@ -42,6 +42,16 @@ function getSecret() {
 
 const TOKEN_SECRET = getSecret();
 
+export const TOKEN_TTL_MS = Math.max(
+  60 * 1000,
+  Number(process.env.AUTH_TOKEN_TTL_MS) || 7 * 24 * 60 * 60 * 1000
+);
+export const OTP_EXPIRY_MS = 10 * 60 * 1000;
+export const OTP_MAX_ATTEMPTS = 5;
+export const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+export const OTP_RATE_WINDOW_MS = 15 * 60 * 1000;
+export const OTP_MAX_REQUESTS_PER_WINDOW = 5;
+
 export function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   const hash = crypto.scryptSync(password, salt, 64).toString('hex');
@@ -57,23 +67,64 @@ export function verifyPassword(password, stored) {
   return crypto.timingSafeEqual(keyBuf, derivedBuf);
 }
 
-export function signToken(payload) {
-  const data = Buffer.from(JSON.stringify({ ...payload, iat: Date.now() })).toString('base64url');
+export function signToken(payload, { now = Date.now(), ttlMs = TOKEN_TTL_MS } = {}) {
+  const data = Buffer.from(
+    JSON.stringify({ ...payload, iat: now, exp: now + ttlMs })
+  ).toString('base64url');
   const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(data).digest('base64url');
   return `${data}.${sig}`;
 }
 
-export function verifyToken(token) {
-  if (!token || !token.includes('.')) return null;
-  const [data, sig] = token.split('.');
+export function verifyToken(token, { now = Date.now() } = {}) {
+  if (typeof token !== 'string' || !token) return null;
+  const parts = token.split('.');
+  if (parts.length !== 2) return null;
+  const [data, sig] = parts;
+  if (!data || !sig) return null;
   const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(data).digest('base64url');
-  if (sig.length !== expected.length) return null;
-  if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+  const sigBuf = Buffer.from(sig);
+  const expBuf = Buffer.from(expected);
+  if (sigBuf.length !== expBuf.length) return null;
+  if (!crypto.timingSafeEqual(sigBuf, expBuf)) return null;
   try {
-    return JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    const decoded = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (!decoded || typeof decoded !== 'object') return null;
+    if (typeof decoded.id !== 'string' || !decoded.id) return null;
+    if (typeof decoded.iat !== 'number' || typeof decoded.exp !== 'number') return null;
+    if (!Number.isFinite(decoded.iat) || !Number.isFinite(decoded.exp)) return null;
+    if (decoded.iat > now + 5 * 60 * 1000) return null;
+    if (now >= decoded.exp) return null;
+    return decoded;
   } catch {
     return null;
   }
+}
+
+export function hashOtp(email, otp) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const otpHash = crypto
+    .createHmac('sha256', TOKEN_SECRET)
+    .update(`${salt}:${normalizedEmail}:${String(otp || '').trim()}`)
+    .digest('hex');
+  return { salt, otpHash };
+}
+
+export function verifyOtpHash(email, otp, record) {
+  const cleanOtp = String(otp || '').trim();
+  if (!record || typeof record.salt !== 'string' || typeof record.otpHash !== 'string') {
+    return false;
+  }
+  if (!/^\d{6}$/.test(cleanOtp)) return false;
+  const normalizedEmail = String(email || '').trim().toLowerCase();
+  const expected = crypto
+    .createHmac('sha256', TOKEN_SECRET)
+    .update(`${record.salt}:${normalizedEmail}:${cleanOtp}`)
+    .digest('hex');
+  const a = Buffer.from(record.otpHash, 'hex');
+  const b = Buffer.from(expected, 'hex');
+  if (a.length === 0 || a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 export function generateReferralCode(name = 'BRO', seed = '') {
@@ -324,6 +375,7 @@ function createInitialDb() {
     superVotes: [],
     autoVerifyLogs: [],
     resetTokens: {},
+    resetRateLimits: {},
     confessions: [],
     rooms: [],
     elections: [],
@@ -423,8 +475,21 @@ function normalizeLoadedDb(db) {
     db.superVotes = [];
     dirty = true;
   }
-  if (!db.resetTokens) {
+  if (!db.resetTokens || typeof db.resetTokens !== 'object') {
     db.resetTokens = {};
+    dirty = true;
+  } else {
+    const nowMs = Date.now();
+    for (const [k, rec] of Object.entries(db.resetTokens)) {
+      // Remove expired or legacy plaintext OTP records
+      if (!rec || !rec.otpHash || !rec.salt || nowMs > Number(rec.expiresAt || 0) || 'otp' in rec) {
+        delete db.resetTokens[k];
+        dirty = true;
+      }
+    }
+  }
+  if (!db.resetRateLimits || typeof db.resetRateLimits !== 'object') {
+    db.resetRateLimits = {};
     dirty = true;
   }
   if (!Array.isArray(db.elections)) {

@@ -12,6 +12,13 @@ import {
   verifyPassword,
   signToken,
   verifyToken,
+  hashOtp,
+  verifyOtpHash,
+  OTP_EXPIRY_MS,
+  OTP_MAX_ATTEMPTS,
+  OTP_RESEND_COOLDOWN_MS,
+  OTP_RATE_WINDOW_MS,
+  OTP_MAX_REQUESTS_PER_WINDOW,
   sanitizeUser,
   sanitizeElectionForUser,
   getNextDayElevenWindow,
@@ -80,7 +87,9 @@ function getAuthUser(req, db) {
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   const decoded = verifyToken(token);
   if (!decoded) return null;
-  return db.users.find((u) => u.id === decoded.id) || null;
+  const user = db.users.find((u) => u.id === decoded.id) || null;
+  if (!user || decoded.role !== user.role) return null;
+  return user;
 }
 
 function getDeviceId(req, body = {}) {
@@ -921,61 +930,148 @@ async function handleApi(req, res, pathname) {
     });
   }
 
-  // Forgot Password: Request 6-digit Reset Code (Real Email via SMTP/Resend, or demo fallback)
+  // Forgot Password: Request 6-digit Reset Code (Real Email via SMTP/Resend, salted hash, rate-limited)
   if (req.method === 'POST' && pathname === '/api/auth/forgot-password') {
     const body = await readBody(req);
     const email = String(body.email || '').trim().toLowerCase();
+    if (!email || !email.includes('@')) {
+      return sendJson(res, 400, { error: 'Valid registered email address daalein.' });
+    }
+
+    const now = Date.now();
+    db.resetRateLimits = db.resetRateLimits || {};
+    const rate = db.resetRateLimits[email] || { windowStart: now, count: 0, lastSentAt: 0 };
+
+    if (rate.lastSentAt && now - rate.lastSentAt < OTP_RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - rate.lastSentAt)) / 1000);
+      return sendJson(res, 429, {
+        error: `Please ${waitSec} second baad naya reset code request karein.`,
+      });
+    }
+    if (now - rate.windowStart >= OTP_RATE_WINDOW_MS) {
+      rate.windowStart = now;
+      rate.count = 0;
+    }
+    if (rate.count >= OTP_MAX_REQUESTS_PER_WINDOW) {
+      return sendJson(res, 429, {
+        error: 'Bahut zyada OTP requests ho gayi hain. 15 minute baad dobara try karein.',
+      });
+    }
+
+    rate.count += 1;
+    rate.lastSentAt = now;
+    db.resetRateLimits[email] = rate;
+
+    const mailCfg = db.settings?.mail || {};
+    const hasEmailProvider = Boolean(
+      process.env.RESEND_API_KEY ||
+        mailCfg.resendApiKey ||
+        ((process.env.SMTP_HOST || mailCfg.smtpHost) &&
+          (process.env.SMTP_USER || mailCfg.smtpUser) &&
+          (process.env.SMTP_PASS || mailCfg.smtpPass))
+    );
+    if (!hasEmailProvider) {
+      writeDb(db);
+      return sendJson(res, 503, {
+        error: 'Password reset email service configured nahi hai. Admin se contact karein.',
+      });
+    }
+
+    const genericOkMsg =
+      'Agar ye email registered hai, to 6-digit reset code bhej diya gaya hai. Inbox ya Spam check karein.';
     const user = db.users.find((u) => u.email.toLowerCase() === email);
     if (!user) {
-      return sendJson(res, 404, { error: 'Is email se koi account nahi mila!' });
+      writeDb(db);
+      return sendJson(res, 200, { message: genericOkMsg, emailSent: true });
     }
-    const otp = String(crypto.randomInt(100000, 999999));
+
+    const otp = String(crypto.randomInt(100000, 1000000));
+    const { salt, otpHash } = hashOtp(email, otp);
     db.resetTokens = db.resetTokens || {};
     db.resetTokens[email] = {
-      otp,
-      expiresAt: Date.now() + 10 * 60 * 1000,
+      salt,
+      otpHash,
+      expiresAt: now + OTP_EXPIRY_MS,
+      attempts: 0,
+      createdAt: now,
     };
     writeDb(db);
 
-    const mailRes = await sendOtpEmail({
-      to: email,
-      otp,
-      mailConfig: db.settings?.mail || {},
-    });
+    let mailRes = { sent: false };
+    try {
+      mailRes = await sendOtpEmail({ to: email, otp, mailConfig: mailCfg });
+    } catch {
+      mailRes = { sent: false };
+    }
 
-    if (mailRes.sent) {
-      return sendJson(res, 200, {
-        message: `6-digit reset code aapke email (${email}) par bhej diya gaya hai!`,
-        emailSent: true,
-        provider: mailRes.provider,
+    if (!mailRes.sent) {
+      delete db.resetTokens[email];
+      writeDb(db);
+      return sendJson(res, 503, {
+        error: 'Reset email deliver nahi ho saka. Kripya kuch der baad try karein.',
       });
     }
+
     return sendJson(res, 200, {
-      message: 'Local demo mode: SMTP/Resend configure nahi hai, code screen par diya gaya hai.',
-      emailSent: false,
-      demoOtp: otp,
+      message: genericOkMsg,
+      emailSent: true,
     });
   }
 
-  // Forgot Password: Verify OTP & Set New Password
+  // Forgot Password: Verify Hashed OTP & Set New Password (with attempt limit & expiry check)
   if (req.method === 'POST' && pathname === '/api/auth/reset-password') {
     const body = await readBody(req);
     const email = String(body.email || '').trim().toLowerCase();
     const otp = String(body.otp || '').trim();
     const newPassword = String(body.newPassword || '');
-    const record = db.resetTokens?.[email];
+    const genericErr = 'Reset code galat ya expire ho chuka hai.';
 
-    if (!record || record.otp !== otp || Date.now() > record.expiresAt) {
-      return sendJson(res, 400, { error: 'Reset code galat ya expire ho chuka hai.' });
-    }
     if (newPassword.length < 6) {
       return sendJson(res, 400, { error: 'Naya password kam se kam 6 characters ka rakhein.' });
     }
+
+    db.resetTokens = db.resetTokens || {};
+    const record = db.resetTokens[email];
+    if (!record || !record.otpHash || !record.salt) {
+      return sendJson(res, 400, { error: genericErr });
+    }
+
+    if (Date.now() > Number(record.expiresAt || 0)) {
+      delete db.resetTokens[email];
+      writeDb(db);
+      return sendJson(res, 400, { error: genericErr });
+    }
+
+    const attempts = Number(record.attempts || 0);
+    if (attempts >= OTP_MAX_ATTEMPTS) {
+      delete db.resetTokens[email];
+      writeDb(db);
+      return sendJson(res, 429, {
+        error: 'Bahut zyada galat attempts! Naya reset code request karein.',
+      });
+    }
+
+    if (!verifyOtpHash(email, otp, record)) {
+      record.attempts = attempts + 1;
+      if (record.attempts >= OTP_MAX_ATTEMPTS) {
+        delete db.resetTokens[email];
+        writeDb(db);
+        return sendJson(res, 429, {
+          error: 'Bahut zyada galat attempts! Naya reset code request karein.',
+        });
+      }
+      writeDb(db);
+      return sendJson(res, 400, { error: genericErr });
+    }
+
     const user = db.users.find((u) => u.email.toLowerCase() === email);
-    if (!user) return sendJson(res, 404, { error: 'Account not found' });
+    delete db.resetTokens[email];
+    if (!user) {
+      writeDb(db);
+      return sendJson(res, 400, { error: genericErr });
+    }
 
     user.passwordHash = hashPassword(newPassword);
-    delete db.resetTokens[email];
     writeDb(db);
     return sendJson(res, 200, { message: 'Password reset ho gaya! Ab login karein.' });
   }
