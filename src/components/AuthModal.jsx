@@ -14,7 +14,6 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
   const [otp, setOtp] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [demoOtpHint, setDemoOtpHint] = useState('');
   const [showPass, setShowPass] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
@@ -28,7 +27,8 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
     setError('');
     setInfo('');
     setOtpSent(false);
-    setDemoOtpHint('');
+    setOtp('');
+    setNewPassword('');
     setEmail('');
     setPassword('');
   }
@@ -54,15 +54,17 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
   }
 
   async function handleRequestOtp(e) {
-    e.preventDefault();
+    e?.preventDefault?.();
     setError('');
     setInfo('');
     setLoading(true);
     try {
       const res = await api.forgotPassword(email);
       setOtpSent(true);
-      setDemoOtpHint(res.demoOtp || '');
-      setInfo(res.message || '6-digit reset code taiyar hai! Neeche code aur naya password daalein.');
+      setInfo(
+        res.message ||
+          'Agar ye email registered hai, to 6-digit reset code bhej diya gaya hai. Inbox ya Spam folder check karein.'
+      );
     } catch (err) {
       setError(err.message);
     } finally {
@@ -81,7 +83,6 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
       setOtpSent(false);
       setOtp('');
       setNewPassword('');
-      setDemoOtpHint('');
       setInfo(res.message || 'Password reset ho gaya! Ab login karein.');
     } catch (err) {
       setError(err.message);
@@ -161,19 +162,17 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
             </form>
           ) : (
             <form onSubmit={handleResetPassword} className="stack-form">
-              {demoOtpHint && (
-                <div className="otp-hint-box">
-                  Reset Code (Verification OTP): <strong>{demoOtpHint}</strong>
-                </div>
-              )}
+              {info && <div className="form-info">{info}</div>}
               <label>
-                <span>6-Digit Reset Code</span>
+                <span>6-Digit Reset Code ({email})</span>
                 <input
                   type="text"
                   inputMode="numeric"
+                  maxLength={6}
+                  pattern="[0-9]{6}"
                   value={otp}
-                  onChange={(e) => setOtp(e.target.value)}
-                  placeholder="Enter 6-digit code"
+                  onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="Enter 6-digit code from email"
                   required
                 />
               </label>
@@ -191,6 +190,15 @@ export function AuthModal({ onSuccess, onClose, allowClose = false, initialTab =
               <button type="submit" className="primary-cta" disabled={loading}>
                 <KeyRound size={15} />
                 <span>{loading ? 'Updating...' : 'Set New Password ✅'}</span>
+              </button>
+              <button
+                type="button"
+                className="forgot-link-btn"
+                disabled={loading}
+                onClick={handleRequestOtp}
+                style={{ alignSelf: 'center', marginTop: 4 }}
+              >
+                Didn&apos;t receive code? Resend Code
               </button>
             </form>
           )}

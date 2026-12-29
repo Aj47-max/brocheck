@@ -3,9 +3,6 @@ const DEVICE_KEY = 'brocheck_device_id';
 const LOCAL_DB_KEY = 'brocheck_standalone_db_v2';
 const CLOUD_URL_KEY = 'brocheck_cloud_url';
 const DEFAULT_CLOUD_URL = 'https://ycxurwqpezmflhmenvim.supabase.co/functions/v1/brocheck-api';
-const ADMIN_EMAIL = 'gojiyaarjun47@yahoo.com';
-const ADMIN_SHA256 = '164b2561b9dcf317a3707d004fc53a32a9ea691ab42d12843f092efad131cc07';
-const DEMO_SHA256 = 'a61e8c66f244890773b2f6c74a4483d2c79d69bb4ef39e9df16e4fd1d6c5d72a';
 
 export function getCloudUrl() {
   let saved = '';
@@ -19,6 +16,7 @@ export function getCloudUrl() {
     // ignore
   }
   const envUrl = import.meta.env?.VITE_API_BASE || '';
+  if (saved === 'offline') return '';
   if (saved) return String(saved).trim().replace(/\/+$/, '');
   if (envUrl) return String(envUrl).trim().replace(/\/+$/, '');
   const isApk =
@@ -34,14 +32,14 @@ export function setCloudUrl(url) {
   if (clean) {
     localStorage.setItem(CLOUD_URL_KEY, clean);
   } else {
-    localStorage.removeItem(CLOUD_URL_KEY);
+    localStorage.setItem(CLOUD_URL_KEY, 'offline');
   }
   try {
-    window.BroNativeBackup?.saveCloudUrl?.(clean);
+    window.BroNativeBackup?.saveCloudUrl?.(clean || 'offline');
   } catch {
     // ignore
   }
-  return clean || DEFAULT_CLOUD_URL;
+  return clean;
 }
 
 export function getStoredToken() {
@@ -170,6 +168,10 @@ function loadLocalDb() {
       if (!Array.isArray(parsed.rooms)) parsed.rooms = [];
       if (!Array.isArray(parsed.elections)) parsed.elections = [];
       if (!Array.isArray(parsed.affiliateDeals)) parsed.affiliateDeals = [];
+      // Offline mode never persists or grants admin privileges
+      parsed.users = (Array.isArray(parsed.users) ? parsed.users : [])
+        .filter((u) => u && u.role !== 'admin')
+        .map((u) => ({ ...u, role: 'customer' }));
       if (!parsed.settings?.sponsorBanner) {
         parsed.settings = {
           ...(parsed.settings || {}),
@@ -201,21 +203,7 @@ function loadLocalDb() {
       },
     },
     affiliateDeals: [],
-    users: [
-      {
-        id: 'usr-admin-1',
-        name: 'Arjun Gojiya',
-        email: ADMIN_EMAIL,
-        role: 'admin',
-        tier: 'pro_plus',
-        isPro: true,
-        isProPlus: true,
-        referralCode: 'BRO-ARJUN',
-        referralCount: 0,
-        passHash: ADMIN_SHA256,
-        createdAt: new Date().toISOString(),
-      },
-    ],
+    users: [],
     payments: [],
     nominations: [],
     superVotes: [],
@@ -259,13 +247,15 @@ export function importBackupPayload(rawOrObj) {
   const current = loadLocalDb();
   const mergedUsers = [...(current.users || [])];
   data.db.users.forEach((incoming) => {
+    if (!incoming || incoming.role === 'admin') return;
+    const safeIncoming = { ...incoming, role: 'customer' };
     const idx = mergedUsers.findIndex(
-      (u) => u.email?.toLowerCase() === incoming.email?.toLowerCase()
+      (u) => u.email?.toLowerCase() === safeIncoming.email?.toLowerCase()
     );
     if (idx >= 0) {
-      mergedUsers[idx] = { ...mergedUsers[idx], ...incoming };
+      mergedUsers[idx] = { ...mergedUsers[idx], ...safeIncoming, role: 'customer' };
     } else {
-      mergedUsers.push(incoming);
+      mergedUsers.push(safeIncoming);
     }
   });
 
@@ -360,13 +350,14 @@ function saveLocalDb(db) {
 
 function sanitize(u) {
   if (!u) return null;
-  const { passHash, demoPlainHint, appState, ...safe } = u;
+  const { passHash, appState, ...safe } = u;
   const tier = safe.tier || (safe.isProPlus ? 'pro_plus' : safe.isPro ? 'pro' : 'free');
   const tempProActive = Boolean(
     safe.proExpiresAt && new Date(safe.proExpiresAt).getTime() > Date.now()
   );
   return {
     ...safe,
+    role: 'customer',
     college: safe.college || '',
     course: safe.course || '',
     rollNo: safe.rollNo || '',
@@ -386,9 +377,9 @@ function sanitize(u) {
     },
     tier,
     isPro: Boolean(
-      safe.isPro || tier === 'pro' || tier === 'pro_plus' || safe.role === 'admin' || tempProActive
+      safe.isPro || tier === 'pro' || tier === 'pro_plus' || tempProActive
     ),
-    isProPlus: Boolean(safe.isProPlus || tier === 'pro_plus' || safe.role === 'admin'),
+    isProPlus: Boolean(safe.isProPlus || tier === 'pro_plus'),
   };
 }
 
@@ -425,10 +416,16 @@ function getLocalSessionUser(db) {
   const tok = getStoredToken();
   if (!tok.startsWith('local:')) return null;
   const uid = tok.slice(6);
-  return db.users.find((u) => u.id === uid) || null;
+  const found = db.users.find((u) => u.id === uid) || null;
+  if (!found || found.role === 'admin') return null;
+  return found;
 }
 
 async function localRequest(path, options = {}) {
+  if (path.startsWith('/api/admin/')) {
+    throw new Error('Offline mode mein Admin access allowed nahi hai. Live server connect karein.');
+  }
+
   const db = loadLocalDb();
   const body = options.body ? JSON.parse(options.body) : {};
   const deviceId = getDeviceId();
@@ -545,16 +542,15 @@ async function localRequest(path, options = {}) {
   }
 
   if (path === '/api/auth/login') {
+    if (body.role === 'admin') {
+      throw new Error('Offline mode mein Admin login allowed nahi hai. Live server ya cloud server connect karein.');
+    }
     const email = String(body.email || '').trim().toLowerCase();
     const password = String(body.password || '');
-    const user = db.users.find((u) => u.email.toLowerCase() === email);
+    const user = db.users.find((u) => u.email.toLowerCase() === email && u.role !== 'admin');
     const hash = await sha256Hex(password);
-    const demoMatch = user?.demoPlainHint && password === user.demoPlainHint;
-    if (!user || (user.passHash !== hash && !demoMatch)) {
+    if (!user || user.passHash !== hash) {
       throw new Error('Email ya password galat hai!');
-    }
-    if (body.role === 'admin' && user.role !== 'admin') {
-      throw new Error('Ye account Admin nahi hai.');
     }
     return {
       token: `local:${user.id}`,
@@ -570,46 +566,19 @@ async function localRequest(path, options = {}) {
     return { user: sanitize(user), appState: user.appState || null, settings: db.settings };
   }
 
-  if (path === '/api/auth/forgot-password') {
-    const email = String(body.email || '').trim().toLowerCase();
-    const user = db.users.find((u) => u.email.toLowerCase() === email);
-    if (!user) throw new Error('Is email se koi account nahi mila!');
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
-    db.resetTokens = db.resetTokens || {};
-    db.resetTokens[email] = { otp, expiresAt: Date.now() + 10 * 60 * 1000 };
-    saveLocalDb(db);
-    return { message: '6-digit reset code generated!', demoOtp: otp };
-  }
-
-  if (path === '/api/auth/reset-password') {
-    const email = String(body.email || '').trim().toLowerCase();
-    const otp = String(body.otp || '').trim();
-    const newPassword = String(body.newPassword || '');
-    const record = db.resetTokens?.[email];
-    if (!record || record.otp !== otp || Date.now() > record.expiresAt) {
-      throw new Error('Reset code galat ya expire ho chuka hai.');
-    }
-    if (newPassword.length < 6) throw new Error('Naya password kam se kam 6 characters ka rakhein.');
-    const user = db.users.find((u) => u.email.toLowerCase() === email);
-    if (!user) throw new Error('Account not found');
-    user.passHash = await sha256Hex(newPassword);
-    delete user.demoPlainHint;
-    delete db.resetTokens[email];
-    saveLocalDb(db);
-    return { message: 'Password reset ho gaya! Ab login karein.' };
+  if (path === '/api/auth/forgot-password' || path === '/api/auth/reset-password') {
+    throw new Error('Offline mode mein password reset OTP unavailable hai. Live server connect karein.');
   }
 
   if (path === '/api/auth/change-password') {
     const user = getLocalSessionUser(db);
     if (!user) throw new Error('Unauthorized');
     const curHash = await sha256Hex(String(body.currentPassword || ''));
-    const demoOk = user.demoPlainHint && body.currentPassword === user.demoPlainHint;
-    if (user.passHash !== curHash && !demoOk) throw new Error('Purana (current) password galat hai!');
+    if (user.passHash !== curHash) throw new Error('Purana (current) password galat hai!');
     if (String(body.newPassword || '').length < 6) {
       throw new Error('Naya password kam se kam 6 characters ka rakhein.');
     }
     user.passHash = await sha256Hex(String(body.newPassword));
-    delete user.demoPlainHint;
     saveLocalDb(db);
     return { message: 'New password updated successfully ✅' };
   }

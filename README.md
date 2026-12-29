@@ -20,7 +20,12 @@ npm start
 Open `http://127.0.0.1:5173/` in your browser.
 
 ### Environment Variables
-Copy `.env.example` to `.env` to customize `PORT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `MERCHANT_UPI_ID`, and `BROCHECK_SECRET`.
+Copy `.env.example` to `.env` to customize `PORT`, `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `MERCHANT_UPI_ID`, `AUTH_TOKEN_TTL_MS`, and `BROCHECK_SECRET`.
+
+### Security & Authentication Policy
+- **Session Tokens & Re-Login Notice:** Auth tokens use HMAC-SHA256 signatures with a consistent **7-day expiration policy** (`AUTH_TOKEN_TTL_MS`) across both Node and Supabase backends. Legacy tokens issued without an `exp` claim are rejected after deployment, so **existing users will need to log in again once**.
+- **Password Reset OTP:** Password reset codes are 6-digit CSPRNG values stored only as salted HMAC-SHA256 hashes with a **10-minute expiry**, **5-attempt lockout**, and **60-second resend cooldown** (max 5 requests per 15 minutes). Delivery requires SMTP or Resend configuration; failed email delivery immediately invalidates the OTP.
+- **Admin Authorization:** Admin access and management actions are restricted strictly to authenticated online server/Supabase sessions and disabled in offline local storage mode.
 
 ## Build Android APK Locally
 Requires JDK 17, Android SDK Platform 34 (`android.jar`), `aapt2`, `d8`, and `apksigner`:

@@ -5,6 +5,15 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "
 const ADMIN_EMAIL = (Deno.env.get("ADMIN_EMAIL") || "gojiyaarjun47@yahoo.com").toLowerCase();
 const DEFAULT_ADMIN_HASH =
   "pbkdf2:8402b39ceb7ac2897d5d822d6bda2a5c:a2c94b68d6bb48eaa390789e7d61920c8a41ec1dbac2fdddeb4431078acd7b58";
+const TOKEN_TTL_MS = Math.max(
+  60 * 1000,
+  Number(Deno.env.get("AUTH_TOKEN_TTL_MS") || "") || 7 * 24 * 60 * 60 * 1000
+);
+const OTP_EXPIRY_MS = 10 * 60 * 1000;
+const OTP_MAX_ATTEMPTS = 5;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const OTP_RATE_WINDOW_MS = 15 * 60 * 1000;
+const OTP_MAX_REQUESTS_PER_WINDOW = 5;
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -215,16 +224,28 @@ function fromBase64Url(str: string): Uint8Array {
   return out;
 }
 
-async function signToken(payload: Record<string, unknown>): Promise<string> {
-  const data = toBase64Url(new TextEncoder().encode(JSON.stringify({ ...payload, iat: Date.now() })));
+async function signToken(
+  payload: Record<string, unknown>,
+  now = Date.now(),
+  ttlMs = TOKEN_TTL_MS
+): Promise<string> {
+  const data = toBase64Url(
+    new TextEncoder().encode(JSON.stringify({ ...payload, iat: now, exp: now + ttlMs }))
+  );
   const key = await getTokenKey();
   const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data));
   return `${data}.${toBase64Url(new Uint8Array(sig))}`;
 }
 
-async function verifyToken(token: string): Promise<Record<string, unknown> | null> {
-  if (!token || !token.includes(".")) return null;
-  const [data, sig] = token.split(".");
+async function verifyToken(
+  token: string,
+  now = Date.now()
+): Promise<Record<string, unknown> | null> {
+  if (typeof token !== "string" || !token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [data, sig] = parts;
+  if (!data || !sig) return null;
   try {
     const key = await getTokenKey();
     const ok = await crypto.subtle.verify(
@@ -234,9 +255,46 @@ async function verifyToken(token: string): Promise<Record<string, unknown> | nul
       new TextEncoder().encode(data)
     );
     if (!ok) return null;
-    return JSON.parse(new TextDecoder().decode(fromBase64Url(data)));
+    const decoded = JSON.parse(new TextDecoder().decode(fromBase64Url(data)));
+    if (!decoded || typeof decoded !== "object") return null;
+    if (typeof decoded.id !== "string" || !decoded.id) return null;
+    if (typeof decoded.iat !== "number" || typeof decoded.exp !== "number") return null;
+    if (!Number.isFinite(decoded.iat) || !Number.isFinite(decoded.exp)) return null;
+    if (decoded.iat > now + 5 * 60 * 1000) return null;
+    if (now >= decoded.exp) return null;
+    return decoded;
   } catch {
     return null;
+  }
+}
+
+async function hashOtp(email: string, otp: string) {
+  const salt = randomHex(16);
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  const key = await getTokenKey();
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${salt}:${normalizedEmail}:${String(otp || "").trim()}`)
+  );
+  return { salt, otpHash: hexFromBytes(new Uint8Array(sig)) };
+}
+
+async function verifyOtpHash(email: string, otp: string, record: any): Promise<boolean> {
+  const cleanOtp = String(otp || "").trim();
+  if (!record || typeof record.salt !== "string" || typeof record.otpHash !== "string") return false;
+  if (!/^\d{6}$/.test(cleanOtp)) return false;
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  const key = await getTokenKey();
+  try {
+    return await crypto.subtle.verify(
+      "HMAC",
+      key,
+      bytesFromHex(record.otpHash),
+      new TextEncoder().encode(`${record.salt}:${normalizedEmail}:${cleanOtp}`)
+    );
+  } catch {
+    return false;
   }
 }
 
@@ -516,8 +574,10 @@ async function getAuthUser(req: Request) {
   const header = req.headers.get("authorization") || "";
   const token = header.startsWith("Bearer ") ? header.slice(7).trim() : "";
   const decoded = await verifyToken(token);
-  if (!decoded || !decoded.id) return null;
-  return await getUserById(String(decoded.id));
+  if (!decoded || typeof decoded.id !== "string") return null;
+  const user = await getUserById(decoded.id);
+  if (!user || decoded.role !== user.role) return null;
+  return user;
 }
 
 function getDeviceId(req: Request, body: any = {}) {
@@ -525,21 +585,26 @@ function getDeviceId(req: Request, body: any = {}) {
 }
 
 async function sendOtpEmail({ to, otp, mailConfig }: { to: string; otp: string; mailConfig: any }) {
-  if (mailConfig?.resendApiKey) {
-    const res = await fetch("https://api.resend.com/emails", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${mailConfig.resendApiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        from: mailConfig.fromEmail || "BroCheck <onboarding@resend.dev>",
-        to: [to],
-        subject: "BroCheck Password Reset Code",
-        html: `<p>Your 6-digit BroCheck reset code is <strong>${otp}</strong> (valid 10 minutes).</p>`,
-      }),
-    });
-    if (res.ok) return { sent: true, provider: "resend" };
+  const resendKey = Deno.env.get("RESEND_API_KEY") || mailConfig?.resendApiKey || "";
+  if (resendKey) {
+    try {
+      const res = await fetch("https://api.resend.com/emails", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          from: Deno.env.get("MAIL_FROM") || mailConfig?.fromEmail || "BroCheck <onboarding@resend.dev>",
+          to: [to],
+          subject: "BroCheck Password Reset Code",
+          html: `<p>Your 6-digit BroCheck reset code is <strong>${otp}</strong> (valid 10 minutes).</p>`,
+        }),
+      });
+      if (res.ok) return { sent: true, provider: "resend" };
+    } catch {
+      return { sent: false };
+    }
   }
   return { sent: false };
 }
@@ -775,44 +840,122 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Auth: Forgot Password
+    // Auth: Forgot Password (salted HMAC OTP hash, 10-min expiry, rate-limited, no demoOtp, invalidate on mail failure)
     if (method === "POST" && pathname === "/api/auth/forgot-password") {
       const body = await readJson();
       const email = String(body.email || "").trim().toLowerCase();
-      const user = await getUserByEmail(email);
-      if (!user) return sendJson(404, { error: "Is email se koi account nahi mila!" });
-      const otp = String(100000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 900000));
-      const tokens = await getStoreValue<Record<string, any>>("resetTokens", {});
-      tokens[email] = { otp, expiresAt: Date.now() + 10 * 60 * 1000 };
-      await setStoreValue("resetTokens", tokens);
-      const settings = await getSettings();
-      const mailRes = await sendOtpEmail({ to: email, otp, mailConfig: settings.mail });
-      if (mailRes.sent) {
-        return sendJson(200, { message: `6-digit reset code aapke email (${email}) par bhej diya gaya hai!`, emailSent: true });
+      if (!email || !email.includes("@")) {
+        return sendJson(400, { error: "Valid registered email address daalein." });
       }
-      return sendJson(200, { message: "Reset code generated!", emailSent: false, demoOtp: otp });
+
+      const now = Date.now();
+      const rateLimits = await getStoreValue<Record<string, any>>("resetRateLimits", {});
+      const rate = rateLimits[email] || { windowStart: now, count: 0, lastSentAt: 0 };
+
+      if (rate.lastSentAt && now - rate.lastSentAt < OTP_RESEND_COOLDOWN_MS) {
+        const waitSec = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - rate.lastSentAt)) / 1000);
+        return sendJson(429, { error: `Please ${waitSec} second baad naya reset code request karein.` });
+      }
+      if (now - rate.windowStart >= OTP_RATE_WINDOW_MS) {
+        rate.windowStart = now;
+        rate.count = 0;
+      }
+      if (rate.count >= OTP_MAX_REQUESTS_PER_WINDOW) {
+        return sendJson(429, { error: "Bahut zyada OTP requests ho gayi hain. 15 minute baad dobara try karein." });
+      }
+
+      rate.count += 1;
+      rate.lastSentAt = now;
+      rateLimits[email] = rate;
+      await setStoreValue("resetRateLimits", rateLimits);
+
+      const settings = await getSettings();
+      const hasEmailProvider = Boolean(Deno.env.get("RESEND_API_KEY") || settings.mail?.resendApiKey);
+      if (!hasEmailProvider) {
+        return sendJson(503, { error: "Password reset email service configured nahi hai. Admin se contact karein." });
+      }
+
+      const genericOkMsg =
+        "Agar ye email registered hai, to 6-digit reset code bhej diya gaya hai. Inbox ya Spam check karein.";
+      const user = await getUserByEmail(email);
+      if (!user) {
+        return sendJson(200, { message: genericOkMsg, emailSent: true });
+      }
+
+      const otpNum = crypto.getRandomValues(new Uint32Array(1))[0] % 900000;
+      const otp = String(100000 + otpNum);
+      const { salt, otpHash } = await hashOtp(email, otp);
+      const tokens = await getStoreValue<Record<string, any>>("resetTokens", {});
+      tokens[email] = {
+        salt,
+        otpHash,
+        expiresAt: now + OTP_EXPIRY_MS,
+        attempts: 0,
+        createdAt: now,
+      };
+      await setStoreValue("resetTokens", tokens);
+
+      const mailRes = await sendOtpEmail({ to: email, otp, mailConfig: settings.mail });
+      if (!mailRes.sent) {
+        delete tokens[email];
+        await setStoreValue("resetTokens", tokens);
+        return sendJson(503, { error: "Reset email deliver nahi ho saka. Kripya kuch der baad try karein." });
+      }
+
+      return sendJson(200, { message: genericOkMsg, emailSent: true });
     }
 
-    // Auth: Reset Password
+    // Auth: Reset Password (hashed OTP check, attempt lockout, 10-min expiry, generic messages)
     if (method === "POST" && pathname === "/api/auth/reset-password") {
       const body = await readJson();
       const email = String(body.email || "").trim().toLowerCase();
       const otp = String(body.otp || "").trim();
       const newPassword = String(body.newPassword || "");
-      const tokens = await getStoreValue<Record<string, any>>("resetTokens", {});
-      const record = tokens[email];
-      if (!record || record.otp !== otp || Date.now() > record.expiresAt) {
-        return sendJson(400, { error: "Reset code galat ya expire ho chuka hai." });
-      }
+      const genericErr = "Reset code galat ya expire ho chuka hai.";
+
       if (newPassword.length < 6) {
         return sendJson(400, { error: "Naya password kam se kam 6 characters ka rakhein." });
       }
+
+      const tokens = await getStoreValue<Record<string, any>>("resetTokens", {});
+      const record = tokens[email];
+      if (!record || !record.otpHash || !record.salt) {
+        return sendJson(400, { error: genericErr });
+      }
+
+      if (Date.now() > Number(record.expiresAt || 0)) {
+        delete tokens[email];
+        await setStoreValue("resetTokens", tokens);
+        return sendJson(400, { error: genericErr });
+      }
+
+      const attempts = Number(record.attempts || 0);
+      if (attempts >= OTP_MAX_ATTEMPTS) {
+        delete tokens[email];
+        await setStoreValue("resetTokens", tokens);
+        return sendJson(429, { error: "Bahut zyada galat attempts! Naya reset code request karein." });
+      }
+
+      const validOtp = await verifyOtpHash(email, otp, record);
+      if (!validOtp) {
+        record.attempts = attempts + 1;
+        if (record.attempts >= OTP_MAX_ATTEMPTS) {
+          delete tokens[email];
+          await setStoreValue("resetTokens", tokens);
+          return sendJson(429, { error: "Bahut zyada galat attempts! Naya reset code request karein." });
+        }
+        await setStoreValue("resetTokens", tokens);
+        return sendJson(400, { error: genericErr });
+      }
+
       const user = await getUserByEmail(email);
-      if (!user) return sendJson(404, { error: "Account not found" });
-      user.passwordHash = await hashPassword(newPassword);
-      await saveUser(user);
       delete tokens[email];
       await setStoreValue("resetTokens", tokens);
+      if (!user) {
+        return sendJson(400, { error: genericErr });
+      }
+      user.passwordHash = await hashPassword(newPassword);
+      await saveUser(user);
       return sendJson(200, { message: "Password reset ho gaya! Ab naye password se login karein." });
     }
 
